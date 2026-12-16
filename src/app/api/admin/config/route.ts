@@ -1,0 +1,79 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { getSessionFromRequest } from "@/lib/auth/session";
+import { prisma } from "@/lib/db";
+import { mergeScoringWeights } from "@/lib/scoring/config";
+import { getActiveScoringWeights } from "@/lib/scoring/recalculate";
+
+const ScoringConfigSchema = z.object({
+  basePoints: z
+    .object({
+      PR_MERGED: z.number().min(0).max(200),
+      PR_MERGED_LOC_LOG_SCALE: z.number().min(0).max(20),
+      PR_MERGED_LOC_BONUS_CAP: z.number().min(0).max(100),
+      PR_OPENED: z.number().min(0).max(50),
+      CODE_REVIEW_SUBSTANTIVE: z.number().min(0).max(100),
+      CODE_REVIEW_SHALLOW: z.number().min(0).max(20),
+      COMMIT: z.number().min(0).max(50),
+      ISSUE_OPENED_DETAILED: z.number().min(0).max(50),
+      ISSUE_OPENED_MINIMAL: z.number().min(0).max(20),
+      ISSUE_TRIAGED: z.number().min(0).max(50),
+    })
+    .partial(),
+  repoTiers: z
+    .object({
+      PRODUCTION: z.number().min(0).max(5),
+      COMMUNITY: z.number().min(0).max(5),
+      ACADEMIC: z.number().min(0).max(5),
+      EXCLUDED: z.number().min(0).max(5),
+    })
+    .partial(),
+});
+
+export async function GET(req: NextRequest) {
+  const session = await getSessionFromRequest(req);
+  if (!session?.isOrgOwner) {
+    return NextResponse.json({ error: "Owner access required" }, { status: 403 });
+  }
+
+  const weights = await getActiveScoringWeights();
+  return NextResponse.json({ weights });
+}
+
+export async function PATCH(req: NextRequest) {
+  const session = await getSessionFromRequest(req);
+  if (!session?.isOrgOwner) {
+    return NextResponse.json({ error: "Owner access required" }, { status: 403 });
+  }
+
+  const body = await req.json();
+  const parsed = ScoringConfigSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid scoring config", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const current = await getActiveScoringWeights();
+  const nextWeights = mergeScoringWeights({
+    ...current,
+    basePoints: { ...current.basePoints, ...parsed.data.basePoints },
+    repoTiers: { ...current.repoTiers, ...parsed.data.repoTiers },
+  });
+
+  await prisma.scoringConfig.upsert({
+    where: { id: "default" },
+    create: {
+      id: "default",
+      weights: JSON.parse(JSON.stringify(nextWeights)),
+      updatedBy: session.login,
+    },
+    update: {
+      weights: JSON.parse(JSON.stringify(nextWeights)),
+      updatedBy: session.login,
+    },
+  });
+
+  return NextResponse.json({ weights: nextWeights });
+}
