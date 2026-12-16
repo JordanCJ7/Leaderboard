@@ -1,0 +1,138 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum RepoTier {
+  PRODUCTION
+  COMMUNITY
+  ACADEMIC
+  EXCLUDED
+}
+
+enum EventType {
+  PR_MERGED
+  PR_OPENED
+  CODE_REVIEW
+  COMMIT
+  ISSUE_OPENED
+  ISSUE_TRIAGED
+}
+
+model Contributor {
+  id         String              @id @default(cuid())
+  githubId   Int                 @unique
+  login      String              @unique
+  name       String?
+  avatarUrl  String?
+  htmlUrl    String?
+  isBot      Boolean             @default(false)
+  isExcluded Boolean             @default(false)
+  orgRole    String?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  events     ContributionEvent[]
+
+  @@index([isBot, isExcluded])
+}
+
+model Repository {
+  id              String              @id @default(cuid())
+  githubId        Int                 @unique
+  name            String              @unique
+  fullName        String              @unique
+  description     String?
+  htmlUrl         String
+  language        String?
+  isPrivate       Boolean             @default(false)
+  isArchived      Boolean             @default(false)
+  defaultBranch   String              @default("main")
+  starsCount      Int                 @default(0)
+  forksCount      Int                 @default(0)
+  openIssuesCount Int                 @default(0)
+  openPrsCount    Int                 @default(0)
+  tier            RepoTier            @default(COMMUNITY)
+  tierWeight      Float               @default(1.0)
+  lastPushedAt    DateTime?
+  lastSyncedAt    DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  events          ContributionEvent[]
+
+  @@index([isPrivate, isArchived])
+  @@index([tier])
+}
+
+model ContributionEvent {
+  id                   String      @id @default(cuid())
+  externalId           String      @unique
+  type                 EventType
+  contributorId        String
+  repositoryId         String
+  occurredAt           DateTime
+  title                String
+  url                  String?
+  isPrivateRepo        Boolean     @default(false)
+  additions            Int         @default(0)
+  deletions            Int         @default(0)
+  meaningfulLines      Int         @default(0)
+  changedFiles         Int         @default(0)
+  hasLinkedIssue       Boolean     @default(false)
+  ciPassed             Boolean?
+  hasTests             Boolean     @default(false)
+  reviewCommentsCount  Int         @default(0)
+  reviewState          String?
+  reviewBodyLength     Int         @default(0)
+  ledToChanges         Boolean     @default(false)
+  isConventionalCommit Boolean     @default(false)
+  metadata             Json?
+  basePoints           Float       @default(0)
+  qualityMultiplier    Float       @default(1.0)
+  repoTierWeight       Float       @default(1.0)
+  antiGamingFactor     Float       @default(1.0)
+  finalScore           Float       @default(0)
+  qualityBreakdown     Json        @default("[]")
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  contributor Contributor @relation(fields: [contributorId], references: [id], onDelete: Cascade)
+  repository  Repository  @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@index([contributorId, occurredAt])
+  @@index([repositoryId, occurredAt])
+  @@index([occurredAt])
+  @@index([type])
+}
+
+model ScoringConfig {
+  id        String   @id @default("default")
+  weights   Json
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
+model Season {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model SyncLog {
+  id              String    @id @default(cuid())
+  source          String
+  status          String
+  eventsProcessed Int       @default(0)
+  reposProcessed  Int       @default(0)
+  message         String?
+  startedAt       DateTime  @default(now())
+  finishedAt      DateTime?
+}
