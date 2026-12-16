@@ -1,0 +1,143 @@
+import type { RepoTier } from "@prisma/client";
+
+export interface ScoringWeights {
+  basePoints: {
+    PR_MERGED: number;
+    PR_MERGED_LOC_LOG_SCALE: number;
+    PR_MERGED_LOC_BONUS_CAP: number;
+    PR_OPENED: number;
+    CODE_REVIEW_SUBSTANTIVE: number;
+    CODE_REVIEW_SHALLOW: number;
+    COMMIT: number;
+    ISSUE_OPENED_DETAILED: number;
+    ISSUE_OPENED_MINIMAL: number;
+    ISSUE_TRIAGED: number;
+  };
+  repoTiers: Record<RepoTier, number>;
+  qualityRules: {
+    prCiPassed: number;
+    prCiFailed: number;
+    prHasTests: number;
+    prLinkedIssue: number;
+    prClearDescription: number;
+    prOversizedPenalty: number;
+    prNoMeaningfulLinesPenalty: number;
+    reviewInlineCommentsBonus: number;
+    reviewLedToChangesBonus: number;
+    reviewDetailedBodyBonus: number;
+    reviewShallowPenalty: number;
+    commitConventionalBonus: number;
+    commitEmptyDiffPenalty: number;
+    issueStructuredBonus: number;
+    minMultiplier: number;
+    maxMultiplier: number;
+  };
+  antiGaming: {
+    dailyCommitFullCreditLimit: number;
+    dailyIssueCommentFullCreditLimit: number;
+    dailyReviewFullCreditLimit: number;
+    diminishingStepFactor: number;
+    minAntiGamingFactor: number;
+  };
+}
+
+export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
+  basePoints: {
+    PR_MERGED: 25,
+    PR_MERGED_LOC_LOG_SCALE: 3,
+    PR_MERGED_LOC_BONUS_CAP: 25,
+    PR_OPENED: 4,
+    CODE_REVIEW_SUBSTANTIVE: 12,
+    CODE_REVIEW_SHALLOW: 2,
+    COMMIT: 4,
+    ISSUE_OPENED_DETAILED: 6,
+    ISSUE_OPENED_MINIMAL: 2,
+    ISSUE_TRIAGED: 5,
+  },
+  repoTiers: {
+    PRODUCTION: 1.5,
+    COMMUNITY: 1.0,
+    ACADEMIC: 0.5,
+    EXCLUDED: 0.0,
+  },
+  qualityRules: {
+    prCiPassed: 0.15,
+    prCiFailed: -0.15,
+    prHasTests: 0.15,
+    prLinkedIssue: 0.1,
+    prClearDescription: 0.05,
+    prOversizedPenalty: -0.15,
+    prNoMeaningfulLinesPenalty: -0.2,
+    reviewInlineCommentsBonus: 0.2,
+    reviewLedToChangesBonus: 0.15,
+    reviewDetailedBodyBonus: 0.1,
+    reviewShallowPenalty: -0.5,
+    commitConventionalBonus: 0.1,
+    commitEmptyDiffPenalty: -0.3,
+    issueStructuredBonus: 0.15,
+    minMultiplier: 0.5,
+    maxMultiplier: 1.5,
+  },
+  antiGaming: {
+    dailyCommitFullCreditLimit: 8,
+    dailyIssueCommentFullCreditLimit: 10,
+    dailyReviewFullCreditLimit: 12,
+    diminishingStepFactor: 0.5,
+    minAntiGamingFactor: 0.15,
+  },
+};
+
+const PRODUCTION_REPOS = new Set([
+  "events-portal",
+  "rheumaconnect-fe",
+  "rheumaconnect-be",
+  "qr-attendance-scanner",
+  "exhibition-navigation-app",
+  "event-navigation-dashboard",
+  "event-navigation-app-fe",
+  "t-shirt-tracking-web",
+]);
+
+const ACADEMIC_PATTERNS = [
+  /^year\d+-sem\d+$/i,
+  /^design-patterns-collection$/i,
+  /^swift-fundamentals$/i,
+  /^express-graphql$/i,
+];
+
+const EXCLUDED_PATTERNS = [
+  /^git-session-/i,
+  /^github-starter-/i,
+  /^\.github$/i,
+];
+
+export function inferDefaultRepoTier(
+  repoName: string,
+  isArchived: boolean,
+  weights: ScoringWeights = DEFAULT_SCORING_WEIGHTS
+): { tier: RepoTier; weight: number } {
+  if (isArchived || EXCLUDED_PATTERNS.some((pattern) => pattern.test(repoName))) {
+    return { tier: "EXCLUDED", weight: weights.repoTiers.EXCLUDED };
+  }
+
+  const normalized = repoName.toLowerCase();
+  if (PRODUCTION_REPOS.has(normalized)) {
+    return { tier: "PRODUCTION", weight: weights.repoTiers.PRODUCTION };
+  }
+
+  if (ACADEMIC_PATTERNS.some((pattern) => pattern.test(repoName))) {
+    return { tier: "ACADEMIC", weight: weights.repoTiers.ACADEMIC };
+  }
+
+  return { tier: "COMMUNITY", weight: weights.repoTiers.COMMUNITY };
+}
+
+export function mergeScoringWeights(partial?: Partial<ScoringWeights> | null): ScoringWeights {
+  if (!partial) return DEFAULT_SCORING_WEIGHTS;
+  return {
+    basePoints: { ...DEFAULT_SCORING_WEIGHTS.basePoints, ...partial.basePoints },
+    repoTiers: { ...DEFAULT_SCORING_WEIGHTS.repoTiers, ...partial.repoTiers },
+    qualityRules: { ...DEFAULT_SCORING_WEIGHTS.qualityRules, ...partial.qualityRules },
+    antiGaming: { ...DEFAULT_SCORING_WEIGHTS.antiGaming, ...partial.antiGaming },
+  };
+}
