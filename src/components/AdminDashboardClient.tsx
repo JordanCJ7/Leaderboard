@@ -7,6 +7,7 @@ import {
   Download,
   RefreshCw,
   Save,
+  Search,
   Settings2,
 } from "lucide-react";
 import type { ScoringWeights } from "@/lib/scoring/config";
@@ -20,6 +21,7 @@ interface AdminRepo {
   isArchived: boolean;
   tier: RepoTier;
   tierWeight: number;
+  lastSyncedAt: string | null;
 }
 
 interface AdminSyncLog {
@@ -63,7 +65,18 @@ export function AdminDashboardClient({
 }) {
   const [repos, setRepos] = useState<AdminRepo[]>(initialRepos);
   const [weights, setWeights] = useState<ScoringWeights>(initialWeights);
-  const [syncWindow, setSyncWindow] = useState<"90" | "365" | "all">("90");
+  const [syncWindow, setSyncWindow] = useState<"30" | "90" | "365" | "all" | "custom">("90");
+  const [fromDate, setFromDate] = useState<string>(() => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() - 30);
+    return d.toISOString().slice(0, 10);
+  });
+  const [toDate, setToDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
+  const [repoFilter, setRepoFilter] = useState("");
+  const [syncingRepo, setSyncingRepo] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -137,82 +150,192 @@ export function AdminDashboardClient({
     }
   }
 
-  async function handleManualSync() {
-    setBusy(true);
+  function buildSyncPeriodPayload() {
+    if (syncWindow === "custom") {
+      return {
+        payload: { fromDate, toDate },
+        label: `${fromDate} → ${toDate}`,
+      };
+    }
+    if (syncWindow === "all") {
+      return {
+        payload: { lookbackDays: "all" as const },
+        label: "all-time",
+      };
+    }
     const label =
-      syncWindow === "all"
-        ? "all-time"
+      syncWindow === "30"
+        ? "30 days"
         : syncWindow === "365"
           ? "1 year"
           : "90 days";
-    setStatusMsg(`Syncing sliitsesc repositories (${label}) from GitHub...`);
+    return {
+      payload: { lookbackDays: Number(syncWindow) },
+      label,
+    };
+  }
+
+  async function runSync(targetRepoNames?: string[]) {
+    if (syncWindow === "custom" && (!fromDate || !toDate || fromDate > toDate)) {
+      setStatusMsg("Please choose a valid From and To date range.");
+      return;
+    }
+
+    const { payload, label } = buildSyncPeriodPayload();
+    const isTargeted = Boolean(targetRepoNames && targetRepoNames.length > 0);
+    const scopeLabel = isTargeted
+      ? targetRepoNames!.length === 1
+        ? targetRepoNames![0]
+        : `${targetRepoNames!.length} selected repos`
+      : "all sliitsesc repositories";
+
+    setBusy(true);
+    if (targetRepoNames?.length === 1) {
+      setSyncingRepo(targetRepoNames[0]);
+    }
+    setStatusMsg(`Syncing ${scopeLabel} (${label}) from GitHub...`);
+
     try {
       const res = await fetch("/api/admin/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lookbackDays: syncWindow === "all" ? "all" : Number(syncWindow),
+          ...payload,
+          ...(isTargeted ? { repoNames: targetRepoNames } : {}),
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "GitHub sync failed");
+
+      const syncedAt: string = json.syncedAt ?? new Date().toISOString();
+      if (isTargeted) {
+        const syncedSet = new Set(targetRepoNames);
+        setRepos((prev) =>
+          prev.map((r) => (syncedSet.has(r.name) ? { ...r, lastSyncedAt: syncedAt } : r))
+        );
+      } else {
+        setRepos((prev) => prev.map((r) => ({ ...r, lastSyncedAt: syncedAt })));
+      }
+
       setStatusMsg(
-        `Synced ${json.reposProcessed} repositories and ${json.eventsProcessed} events (${label}).`
+        `Synced ${scopeLabel} (${label}) — ${json.eventsProcessed} new/updated events across ${json.reposProcessed} ${json.reposProcessed === 1 ? "repo" : "repos"}.`
       );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "Sync failed");
     } finally {
       setBusy(false);
+      setSyncingRepo(null);
+    }
+  }
+
+  function toggleRepoSelection(repoName: string) {
+    setSelectedRepos((prev) =>
+      prev.includes(repoName)
+        ? prev.filter((name) => name !== repoName)
+        : [...prev, repoName]
+    );
+  }
+
+  const filteredRepos = repos.filter((r) =>
+    r.name.toLowerCase().includes(repoFilter.trim().toLowerCase())
+  );
+
+  const allFilteredSelected =
+    filteredRepos.length > 0 &&
+    filteredRepos.every((r) => selectedRepos.includes(r.name));
+
+  function toggleSelectAllFiltered() {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredRepos.map((r) => r.name));
+      setSelectedRepos((prev) => prev.filter((name) => !filteredSet.has(name)));
+    } else {
+      const next = new Set(selectedRepos);
+      for (const r of filteredRepos) {
+        if (!r.isArchived) next.add(r.name);
+      }
+      setSelectedRepos(Array.from(next));
     }
   }
 
   return (
     <div className="space-y-6">
       {/* Action Bar */}
-      <div className="surface-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Sync lookback window"
-            value={syncWindow}
-            disabled={busy}
-            onChange={(e) =>
-              setSyncWindow(e.target.value as "90" | "365" | "all")
-            }
-            className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)]"
-          >
-            <option value="90">Last 90 Days</option>
-            <option value="365">Last 1 Year</option>
-            <option value="all">All-Time</option>
-          </select>
+      <div className="surface-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Sync lookback window"
+              value={syncWindow}
+              disabled={busy}
+              onChange={(e) =>
+                setSyncWindow(
+                  e.target.value as "30" | "90" | "365" | "all" | "custom"
+                )
+              }
+              className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)]"
+            >
+              <option value="30">Last 30 Days</option>
+              <option value="90">Last 90 Days</option>
+              <option value="365">Last 1 Year</option>
+              <option value="all">All-Time</option>
+              <option value="custom">Custom Period</option>
+            </select>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleManualSync}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Sync GitHub Org
-          </button>
+            {syncWindow === "custom" && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <input
+                  type="date"
+                  aria-label="Sync from date"
+                  value={fromDate}
+                  disabled={busy}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)]"
+                />
+                <span className="text-[var(--text-secondary)]">to</span>
+                <input
+                  type="date"
+                  aria-label="Sync to date"
+                  value={toDate}
+                  disabled={busy}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleRecalculate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
-            Recalculate All Scores
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => runSync()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Sync All Org Repos
+            </button>
 
-          <a
-            href="/api/admin/export?range=90d"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Export CSV (90d)
-          </a>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleRecalculate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+              Recalculate All Scores
+            </button>
+
+            <a
+              href="/api/admin/export?range=90d"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export CSV (90d)
+            </a>
+          </div>
         </div>
+
+        <p className="text-[11px] text-[var(--text-secondary)]">
+          The selected period above applies to both <strong>Sync All Org Repos</strong> and individual or multi-selected repository syncs below.
+        </p>
 
         {statusMsg && (
           <p className="text-xs font-medium text-[var(--accent-primary)]">
@@ -274,36 +397,95 @@ export function AdminDashboardClient({
         </div>
       </div>
 
-      {/* Repo Tier Governance */}
+      {/* Repo Tier Governance & Targeted Repo Sync */}
       <div className="surface-card p-5">
-        <h2 className="text-base font-semibold text-[var(--text-primary)]">
-          Repository Tier Weights
-        </h2>
-        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-          Assign Production (1.5x), Community (1.0x), Academic (0.5x), or
-          Excluded (0x) per repository.
-        </p>
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              Repository Tier Weights &amp; Repo-by-Repo Sync
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              Assign tiers or sync individual / selected repositories for the chosen time period without re-syncing the whole org.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={repoFilter}
+                onChange={(e) => setRepoFilter(e.target.value)}
+                placeholder="Filter repos..."
+                aria-label="Filter repositories by name"
+                className="h-8 w-44 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+            </div>
+
+            {selectedRepos.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runSync(selectedRepos)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Sync Selected ({selectedRepos.length})
+              </button>
+            )}
+          </div>
+        </div>
 
         <div
           tabIndex={0}
           role="region"
-          aria-label="Repository tier configuration table"
+          aria-label="Repository tier and sync configuration table"
           className="table-wrapper mt-4"
         >
           <table className="data-table">
             <thead>
               <tr>
+                <th className="w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible repositories"
+                    checked={allFilteredSelected}
+                    disabled={busy || filteredRepos.length === 0}
+                    onChange={toggleSelectAllFiltered}
+                    className="h-3.5 w-3.5 rounded border-[var(--border-subtle)]"
+                  />
+                </th>
                 <th>Repository</th>
                 <th>Visibility</th>
                 <th>Current Tier</th>
                 <th>Change Tier</th>
+                <th>Last Synced</th>
+                <th>Sync Repo</th>
               </tr>
             </thead>
             <tbody>
-              {repos.map((repo) => (
+              {filteredRepos.map((repo) => (
                 <tr key={repo.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${repo.name}`}
+                      checked={selectedRepos.includes(repo.name)}
+                      disabled={busy || repo.isArchived}
+                      onChange={() => toggleRepoSelection(repo.name)}
+                      className="h-3.5 w-3.5 rounded border-[var(--border-subtle)]"
+                    />
+                  </td>
                   <td className="font-semibold text-[var(--text-primary)]">
                     {repo.name}
+                    {repo.isArchived && (
+                      <span className="ml-1.5 text-[10px] font-normal text-[var(--text-muted)]">
+                        (archived)
+                      </span>
+                    )}
                   </td>
                   <td className="text-xs text-[var(--text-secondary)]">
                     {repo.isPrivate ? "Private" : "Public"}
@@ -326,6 +508,25 @@ export function AdminDashboardClient({
                       <option value="ACADEMIC">Academic (0.5x)</option>
                       <option value="EXCLUDED">Excluded (0.0x)</option>
                     </select>
+                  </td>
+                  <td className="text-xs tabular-nums text-[var(--text-secondary)]">
+                    {repo.lastSyncedAt
+                      ? formatRelativeTime(repo.lastSyncedAt)
+                      : "Never"}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      disabled={busy || repo.isArchived}
+                      onClick={() => runSync([repo.name])}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--accent-primary)] hover:border-[var(--accent-primary)] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${syncingRepo === repo.name ? "animate-spin" : ""}`}
+                        aria-hidden="true"
+                      />
+                      {syncingRepo === repo.name ? "Syncing..." : "Sync"}
+                    </button>
                   </td>
                 </tr>
               ))}

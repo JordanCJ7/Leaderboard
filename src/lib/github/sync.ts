@@ -145,6 +145,9 @@ function formatSyncError(error: unknown): string {
 
 export async function syncOrganization(options?: {
   lookbackDays?: number | null;
+  sinceDate?: Date | null;
+  untilDate?: Date | null;
+  repoNames?: string[];
   source?: string;
 }): Promise<SyncResult> {
   const lookbackDays =
@@ -153,6 +156,15 @@ export async function syncOrganization(options?: {
   const org = getGitHubOrgName();
   const octokit = getGitHubClient();
   const weights = await getActiveScoringWeights();
+
+  const targetRepoNames = Array.from(
+    new Set(
+      (options?.repoNames ?? [])
+        .map((r) => r.trim())
+        .filter(Boolean)
+    )
+  );
+  const isTargetedSync = targetRepoNames.length > 0;
 
   // Mark any stale RUNNING logs older than 15 minutes as INTERRUPTED
   const staleCutoff = new Date(Date.now() - 15 * 60 * 1000);
@@ -167,25 +179,37 @@ export async function syncOrganization(options?: {
     })
     .catch(() => {});
 
-  const log = await prisma.syncLog.create({
-    data: {
-      source,
-      status: "RUNNING",
-      message:
-        lookbackDays === null
-          ? `Syncing ${org} (all-time)...`
-          : `Syncing ${org} (lookback ${lookbackDays}d)...`,
-    },
-  });
-
-  const sinceDate =
-    lookbackDays === null
+  const sinceDate = options?.sinceDate
+    ? new Date(options.sinceDate)
+    : lookbackDays === null
       ? new Date("2010-01-01T00:00:00.000Z")
       : (() => {
           const d = new Date();
           d.setUTCDate(d.getUTCDate() - lookbackDays);
           return d;
         })();
+
+  const untilDate = options?.untilDate ? new Date(options.untilDate) : null;
+
+  const periodLabel = options?.sinceDate
+    ? `${sinceDate.toISOString().slice(0, 10)} → ${(untilDate ?? new Date()).toISOString().slice(0, 10)}`
+    : lookbackDays === null
+      ? "all-time"
+      : `${lookbackDays}d`;
+
+  const scopeLabel = isTargetedSync
+    ? targetRepoNames.length === 1
+      ? targetRepoNames[0]
+      : `${targetRepoNames.length} selected repos`
+    : org;
+
+  const log = await prisma.syncLog.create({
+    data: {
+      source,
+      status: "RUNNING",
+      message: `Syncing ${scopeLabel} (${periodLabel})...`,
+    },
+  });
 
   let reposProcessed = 0;
   let eventsProcessed = 0;
@@ -201,43 +225,57 @@ export async function syncOrganization(options?: {
   }
 
   try {
-    // 1. Sync org member roles if accessible
-    try {
-      const owners = await octokit.paginate(octokit.rest.orgs.listMembers, {
-        org,
-        role: "admin",
-        per_page: 100,
-      });
-      for (const owner of owners) {
-        await prisma.contributor.upsert({
-          where: { githubId: owner.id },
-          create: {
-            githubId: owner.id,
-            login: owner.login,
-            avatarUrl: owner.avatar_url,
-            htmlUrl: owner.html_url,
-            isBot: isBotLogin(owner.login),
-            orgRole: "owner",
-          },
-          update: {
-            login: owner.login,
-            avatarUrl: owner.avatar_url,
-            orgRole: "owner",
-          },
+    // 1. Sync org member roles if accessible (skip on single/targeted repo sync to save API calls)
+    if (!isTargetedSync) {
+      try {
+        const owners = await octokit.paginate(octokit.rest.orgs.listMembers, {
+          org,
+          role: "admin",
+          per_page: 100,
         });
+        for (const owner of owners) {
+          await prisma.contributor.upsert({
+            where: { githubId: owner.id },
+            create: {
+              githubId: owner.id,
+              login: owner.login,
+              avatarUrl: owner.avatar_url,
+              htmlUrl: owner.html_url,
+              isBot: isBotLogin(owner.login),
+              orgRole: "owner",
+            },
+            update: {
+              login: owner.login,
+              avatarUrl: owner.avatar_url,
+              orgRole: "owner",
+            },
+          });
+        }
+      } catch {
+        // Non-fatal if token lacks org member admin scope
       }
-    } catch {
-      // Non-fatal if token lacks org member admin scope
     }
 
-    // 2. Fetch all org repos (type: "all" includes private repos when authorized)
-    const repos = await octokit.paginate(octokit.rest.repos.listForOrg, {
-      org,
-      type: "all",
-      sort: "pushed",
-      direction: "desc",
-      per_page: 100,
-    });
+    // 2. Fetch target repos (single/selected repos directly, or all org repos)
+    const repos = isTargetedSync
+      ? (
+          await Promise.all(
+            targetRepoNames.map(async (repoName) => {
+              const { data } = await octokit.rest.repos.get({
+                owner: org,
+                repo: repoName,
+              });
+              return data;
+            })
+          )
+        )
+      : await octokit.paginate(octokit.rest.repos.listForOrg, {
+          org,
+          type: "all",
+          sort: "pushed",
+          direction: "desc",
+          per_page: 100,
+        });
 
     for (const ghRepo of repos) {
       const inferred = inferDefaultRepoTier(
@@ -297,6 +335,7 @@ export async function syncOrganization(options?: {
       // Skip deep event sync for archived or empty repos
       if (ghRepo.archived || ghRepo.size === 0) continue;
       if (
+        !isTargetedSync &&
         ghRepo.pushed_at &&
         new Date(ghRepo.pushed_at) < sinceDate &&
         existingRepo?.lastSyncedAt
@@ -353,6 +392,7 @@ export async function syncOrganization(options?: {
         const isMerged = Boolean(pr.merged_at);
         const eventType: EventType = isMerged ? "PR_MERGED" : "PR_OPENED";
         const occurredAt = new Date(pr.merged_at ?? pr.created_at);
+        if (untilDate && occurredAt > untilDate) continue;
         const externalId = `pr:${ghRepo.id}:${pr.number}:${eventType}`;
 
         // Skip re-fetching files/CI/reviews for already-synced merged PRs (0 DB queries!)
@@ -501,6 +541,7 @@ export async function syncOrganization(options?: {
 
             const reviewDate = new Date(review.submitted_at);
             if (reviewDate < sinceDate) continue;
+            if (untilDate && reviewDate > untilDate) continue;
 
             const reviewer = await upsertContributor({
               githubId: review.user.id,
@@ -594,6 +635,7 @@ export async function syncOrganization(options?: {
             repo: ghRepo.name,
             sha: repoRecord.defaultBranch,
             since: sinceDate.toISOString(),
+            ...(untilDate ? { until: untilDate.toISOString() } : {}),
             per_page: 50,
           },
           (response, done) => {
@@ -602,7 +644,8 @@ export async function syncOrganization(options?: {
           }
         );
 
-        for (const item of commits.slice(0, 120)) {
+        const maxCommitsPerRepo = isTargetedSync ? 400 : 120;
+        for (const item of commits.slice(0, maxCommitsPerRepo)) {
           if (item.parents && item.parents.length > 1) continue; // skip merge commits
           if (prMergedCommitShas.has(item.sha)) continue;
           if (!item.author || isBotLogin(item.author.login)) continue;
@@ -728,7 +771,7 @@ export async function syncOrganization(options?: {
           });
 
           const createdAt = new Date(issue.created_at);
-          if (createdAt >= sinceDate) {
+          if (createdAt >= sinceDate && (!untilDate || createdAt <= untilDate)) {
             const issueExternalId = `issue_opened:${ghRepo.id}:${issue.number}`;
             const body = issue.body ?? "";
             const structured = isStructuredMarkdown(body);
@@ -809,7 +852,7 @@ export async function syncOrganization(options?: {
         status: "SUCCESS",
         reposProcessed,
         eventsProcessed,
-        message: `Synced ${reposProcessed} repos and ${eventsProcessed} new/updated events for ${org}`,
+        message: `Synced ${reposProcessed} ${reposProcessed === 1 ? "repo" : "repos"} (${scopeLabel}, ${periodLabel}) — ${eventsProcessed} new/updated events`,
         finishedAt: new Date(),
       },
     });

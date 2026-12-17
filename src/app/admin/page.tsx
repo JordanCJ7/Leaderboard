@@ -52,6 +52,7 @@ export default async function AdminPage() {
         isArchived: true,
         tier: true,
         tierWeight: true,
+        lastSyncedAt: true,
       },
     }),
     getActiveScoringWeights(),
@@ -74,7 +75,10 @@ export default async function AdminPage() {
       </div>
 
       <AdminDashboardClient
-        initialRepos={repos}
+        initialRepos={repos.map((r) => ({
+          ...r,
+          lastSyncedAt: r.lastSyncedAt?.toISOString() ?? null,
+        }))}
         initialWeights={weights}
         initialLogs={logs.map((l) => ({
           ...l,
