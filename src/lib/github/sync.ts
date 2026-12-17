@@ -69,6 +69,83 @@ async function countPriorSameDayEvents(
   });
 }
 
+async function countPriorSameDayLowValueCommits(
+  contributorId: string,
+  occurredAt: Date,
+  lowValueMaxLines: number,
+  excludeExternalId?: string
+): Promise<number> {
+  const dayStart = new Date(occurredAt);
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+
+  return prisma.contributionEvent.count({
+    where: {
+      contributorId,
+      type: "COMMIT",
+      meaningfulLines: {
+        lt: lowValueMaxLines,
+      },
+      occurredAt: {
+        gte: dayStart,
+        lt: dayEnd,
+      },
+      ...(excludeExternalId ? { externalId: { not: excludeExternalId } } : {}),
+    },
+  });
+}
+
+async function hasGitHubDevelopmentLinkedIssue(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  prNumber: number
+): Promise<boolean> {
+  try {
+    const data = await octokit.graphql<{
+      repository?: {
+        pullRequest?: {
+          closingIssuesReferences?: {
+            totalCount?: number;
+          };
+        };
+      };
+    }>(
+      `query ($owner: String!, $repo: String!, $prNumber: Int!) {
+        repository(owner: $owner, name: $repo) {
+          pullRequest(number: $prNumber) {
+            closingIssuesReferences(first: 1) {
+              totalCount
+            }
+          }
+        }
+      }`,
+      { owner, repo, prNumber }
+    );
+    const totalCount =
+      data?.repository?.pullRequest?.closingIssuesReferences?.totalCount ?? 0;
+    if (totalCount > 0) return true;
+  } catch {
+    // Fallback to REST timeline API when GraphQL is unavailable
+    try {
+      const { data: timeline } =
+        await octokit.rest.issues.listEventsForTimeline({
+          owner,
+          repo,
+          issue_number: prNumber,
+          per_page: 50,
+        });
+      if (timeline.some((ev) => ev.event === "connected")) {
+        return true;
+      }
+    } catch {
+      // Ignore permission or network failures
+    }
+  }
+  return false;
+}
+
 async function getPrCiPassedStatus(
   octokit: Octokit,
   owner: string,
@@ -354,6 +431,15 @@ export async function syncOrganization(options?: {
         const eventType: EventType = isMerged ? "PR_MERGED" : "PR_OPENED";
         const occurredAt = new Date(pr.merged_at ?? pr.created_at);
         const externalId = `pr:${ghRepo.id}:${pr.number}:${eventType}`;
+        const openedExternalId = `pr:${ghRepo.id}:${pr.number}:PR_OPENED`;
+
+        // If the PR is now merged, remove any prior PR_OPENED event so it is never double-counted
+        if (isMerged && existingIds.has(openedExternalId)) {
+          await prisma.contributionEvent.deleteMany({
+            where: { externalId: openedExternalId },
+          });
+          existingIds.delete(openedExternalId);
+        }
 
         // Skip re-fetching files/CI/reviews for already-synced merged PRs (0 DB queries!)
         if (isMerged && existingIds.has(externalId)) {
@@ -390,9 +476,17 @@ export async function syncOrganization(options?: {
         }
 
         const prBody = pr.body ?? "";
-        const linkedIssue = hasLinkedIssueReference(
+        const textLinkedIssue = hasLinkedIssueReference(
           `${pr.title} ${prBody}`
         );
+        const linkedIssue =
+          textLinkedIssue ||
+          (await hasGitHubDevelopmentLinkedIssue(
+            octokit,
+            org,
+            ghRepo.name,
+            pr.number
+          ));
 
         const ciPassed = isMerged
           ? await getPrCiPassedStatus(octokit, org, ghRepo.name, pr.head.sha)
@@ -652,12 +746,20 @@ export async function syncOrganization(options?: {
             // Keep fallback summary
           }
 
-          const priorCommitCount = await countPriorSameDayEvents(
-            author.id,
-            "COMMIT",
-            commitDate,
-            commitExternalId
-          );
+          const [priorCommitCount, priorLowValueCommitCount] = await Promise.all([
+            countPriorSameDayEvents(
+              author.id,
+              "COMMIT",
+              commitDate,
+              commitExternalId
+            ),
+            countPriorSameDayLowValueCommits(
+              author.id,
+              commitDate,
+              weights.antiGaming.lowValueCommitMaxLines,
+              commitExternalId
+            ),
+          ]);
 
           const commitScored = scoreContributionEvent(
             {
@@ -665,8 +767,10 @@ export async function syncOrganization(options?: {
               repoTierWeight: effectiveTierWeight,
               meaningfulLines: filesSummary.meaningfulLines,
               changedFiles: filesSummary.meaningfulFilesCount,
+              hasTests: filesSummary.hasTests,
               isConventionalCommit: isConventional,
               sameDayPriorCount: priorCommitCount,
+              sameDayLowValueCommitCount: priorLowValueCommitCount,
             },
             weights
           );
@@ -888,4 +992,9 @@ export async function ensureWebhookRepository(
   });
 }
 
-export { upsertContributor, countPriorSameDayEvents };
+export {
+  upsertContributor,
+  countPriorSameDayEvents,
+  countPriorSameDayLowValueCommits,
+  hasGitHubDevelopmentLinkedIssue,
+};
