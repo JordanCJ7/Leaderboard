@@ -17,9 +17,10 @@ import type {
   LeaderboardEntry,
   LeaderboardResponse,
   LeaderboardTrack,
+  QualityFactor,
   TimeRange,
 } from "@/lib/queries/analytics";
-import { cn, formatRelativeTime, formatScore } from "@/lib/utils";
+import { cn, formatMultiplier, formatRelativeTime, formatScore } from "@/lib/utils";
 import { QualityBadge } from "./Badges";
 
 const RANGES: Array<{ value: TimeRange; label: string }> = [
@@ -37,6 +38,14 @@ const TRACKS: Array<{ value: LeaderboardTrack; label: string }> = [
   { value: "quality", label: "Quality Leaders" },
 ];
 
+const QUALITY_FACTORS: Array<{ value: QualityFactor; label: string }> = [
+  { value: "overall", label: "Overall Quality" },
+  { value: "pr", label: "PR Quality" },
+  { value: "review", label: "Review Quality" },
+  { value: "commit", label: "Commit Quality" },
+  { value: "issue", label: "Issue Quality" },
+];
+
 export function LeaderboardClient({
   initialData,
   canViewPrivate,
@@ -47,20 +56,26 @@ export function LeaderboardClient({
   const [data, setData] = useState<LeaderboardResponse>(initialData);
   const [range, setRange] = useState<TimeRange>(initialData.range);
   const [track, setTrack] = useState<LeaderboardTrack>(initialData.track);
+  const [qualityFactor, setQualityFactor] = useState<QualityFactor>(
+    initialData.qualityFactor ?? "overall"
+  );
   const [search, setSearch] = useState("");
   const [isPending, startTransition] = useTransition();
 
   function fetchLeaderboard(
     nextRange: TimeRange,
     nextTrack: LeaderboardTrack,
-    nextSearch: string
+    nextSearch: string,
+    nextQualityFactor: QualityFactor = qualityFactor
   ) {
     setRange(nextRange);
     setTrack(nextTrack);
+    setQualityFactor(nextQualityFactor);
     startTransition(async () => {
       const params = new URLSearchParams({
         range: nextRange,
         track: nextTrack,
+        ...(nextTrack === "quality" ? { qualityFactor: nextQualityFactor } : {}),
         ...(nextSearch.trim() ? { search: nextSearch.trim() } : {}),
       });
       const res = await fetch(`/api/leaderboard?${params.toString()}`);
@@ -70,6 +85,19 @@ export function LeaderboardClient({
       }
     });
   }
+
+  function getActiveQualityValue(entry: LeaderboardEntry): number {
+    if (track === "quality" && qualityFactor !== "overall") {
+      return entry.qualityByFactor[qualityFactor] ?? entry.avgQualityMultiplier;
+    }
+    return entry.avgQualityMultiplier;
+  }
+
+  const activeQualityLabel =
+    track === "quality"
+      ? (QUALITY_FACTORS.find((f) => f.value === qualityFactor)?.label ??
+        "Avg Quality")
+      : "Avg Quality";
 
   const topThree = data.entries.slice(0, 3);
 
@@ -121,65 +149,92 @@ export function LeaderboardClient({
       </div>
 
       {/* Filters Toolbar */}
-      <div className="surface-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Leaderboard tracks">
-          {TRACKS.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              role="tab"
-              aria-selected={track === t.value}
-              onClick={() => fetchLeaderboard(range, t.value, search)}
-              className={cn(
-                "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
-                track === t.value
-                  ? "bg-sky-600 text-white"
-                  : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5">
-            {RANGES.map((r) => (
+      <div className="surface-card space-y-3 p-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Leaderboard tracks">
+            {TRACKS.map((t) => (
               <button
-                key={r.value}
+                key={t.value}
                 type="button"
-                onClick={() => fetchLeaderboard(r.value, track, search)}
+                role="tab"
+                aria-selected={track === t.value}
+                onClick={() => fetchLeaderboard(range, t.value, search)}
                 className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  range === r.value
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                  track === t.value
+                    ? "bg-sky-600 text-white"
+                    : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
-                {r.label}
+                {t.label}
               </button>
             ))}
           </div>
 
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                const val = e.target.value;
-                setSearch(val);
-                fetchLeaderboard(range, track, val);
-              }}
-              placeholder="Search member..."
-              aria-label="Search contributor by GitHub handle or name"
-              className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none sm:w-48"
-            />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5">
+              {RANGES.map((r) => (
+                <button
+                  key={r.value}
+                  type="button"
+                  onClick={() => fetchLeaderboard(r.value, track, search)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    range === r.value
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearch(val);
+                  fetchLeaderboard(range, track, val);
+                }}
+                placeholder="Search member..."
+                aria-label="Search contributor by GitHub handle or name"
+                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none sm:w-48"
+              />
+            </div>
           </div>
         </div>
+
+        {track === "quality" && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Quality Factor:
+            </span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quality factor filter">
+              {QUALITY_FACTORS.map((qf) => (
+                <button
+                  key={qf.value}
+                  type="button"
+                  onClick={() => fetchLeaderboard(range, "quality", search, qf.value)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    qualityFactor === qf.value
+                      ? "bg-emerald-600 text-white"
+                      : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {qf.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Top 3 Podium */}
@@ -239,7 +294,25 @@ export function LeaderboardClient({
                       </p>
                     </div>
                   </div>
-                  <QualityBadge multiplier={entry.avgQualityMultiplier} />
+                  <QualityBadge multiplier={getActiveQualityValue(entry)} />
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  {entry.qualityByFactor.pr !== null && (
+                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
+                      PR {formatMultiplier(entry.qualityByFactor.pr)}
+                    </span>
+                  )}
+                  {entry.qualityByFactor.review !== null && (
+                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
+                      Rev {formatMultiplier(entry.qualityByFactor.review)}
+                    </span>
+                  )}
+                  {entry.qualityByFactor.commit !== null && (
+                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
+                      Cmt {formatMultiplier(entry.qualityByFactor.commit)}
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-4 flex items-baseline justify-between border-t border-[var(--border-subtle)] pt-3">
@@ -279,7 +352,8 @@ export function LeaderboardClient({
               <th>Rank</th>
               <th>Contributor</th>
               <th>Score</th>
-              <th>Avg Quality</th>
+              <th>{activeQualityLabel}</th>
+              <th>Factor Quality</th>
               <th>
                 <span className="inline-flex items-center gap-1">
                   <GitPullRequest className="h-3.5 w-3.5" aria-hidden="true" />
@@ -307,7 +381,7 @@ export function LeaderboardClient({
             {data.entries.length === 0 ? (
               <tr>
                 <td
-                  colSpan={10}
+                  colSpan={11}
                   className="py-10 text-center text-sm text-[var(--text-secondary)]"
                 >
                   No matching contributions found for this timeframe.
@@ -353,7 +427,49 @@ export function LeaderboardClient({
                     {formatScore(entry.totalScore)}
                   </td>
                   <td>
-                    <QualityBadge multiplier={entry.avgQualityMultiplier} />
+                    <QualityBadge multiplier={getActiveQualityValue(entry)} />
+                  </td>
+                  <td>
+                    <div className="flex flex-wrap gap-1 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                      {entry.qualityByFactor.pr !== null && (
+                        <span
+                          title={`PR Quality (${entry.qualityByFactor.counts.pr} PRs)`}
+                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
+                        >
+                          PR {formatMultiplier(entry.qualityByFactor.pr)}
+                        </span>
+                      )}
+                      {entry.qualityByFactor.review !== null && (
+                        <span
+                          title={`Review Quality (${entry.qualityByFactor.counts.review} reviews)`}
+                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
+                        >
+                          Rev {formatMultiplier(entry.qualityByFactor.review)}
+                        </span>
+                      )}
+                      {entry.qualityByFactor.commit !== null && (
+                        <span
+                          title={`Commit Quality (${entry.qualityByFactor.counts.commit} commits)`}
+                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
+                        >
+                          Cmt {formatMultiplier(entry.qualityByFactor.commit)}
+                        </span>
+                      )}
+                      {entry.qualityByFactor.issue !== null && (
+                        <span
+                          title={`Issue Quality (${entry.qualityByFactor.counts.issue} issues)`}
+                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
+                        >
+                          Iss {formatMultiplier(entry.qualityByFactor.issue)}
+                        </span>
+                      )}
+                      {entry.qualityByFactor.pr === null &&
+                        entry.qualityByFactor.review === null &&
+                        entry.qualityByFactor.commit === null &&
+                        entry.qualityByFactor.issue === null && (
+                          <span>—</span>
+                        )}
+                    </div>
                   </td>
                   <td className="tabular-nums">{entry.prsMerged}</td>
                   <td className="tabular-nums">{entry.reviewsCount}</td>
