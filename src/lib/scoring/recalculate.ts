@@ -39,12 +39,38 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
     }
   }
 
-  const events = await prisma.contributionEvent.findMany({
+  const allEvents = await prisma.contributionEvent.findMany({
     orderBy: { occurredAt: "asc" },
   });
 
-  // Track per-contributor per-day per-event-type counts for exact anti-gaming recalculation
+  // Remove any legacy PR_OPENED records that were superseded by a PR_MERGED record for the same PR
+  const mergedPrPrefixes = new Set<string>();
+  for (const ev of allEvents) {
+    if (ev.type === "PR_MERGED" && ev.externalId.endsWith(":PR_MERGED")) {
+      mergedPrPrefixes.add(ev.externalId.slice(0, -":PR_MERGED".length));
+    }
+  }
+  const duplicateOpenedIds: string[] = [];
+  const events = allEvents.filter((ev) => {
+    if (ev.type === "PR_OPENED" && ev.externalId.endsWith(":PR_OPENED")) {
+      const prefix = ev.externalId.slice(0, -":PR_OPENED".length);
+      if (mergedPrPrefixes.has(prefix)) {
+        duplicateOpenedIds.push(ev.id);
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (duplicateOpenedIds.length > 0) {
+    await prisma.contributionEvent.deleteMany({
+      where: { id: { in: duplicateOpenedIds } },
+    });
+  }
+
+  // Track per-contributor per-day per-event-type counts & low-value commit counts for exact anti-gaming recalculation
   const dailyCounts = new Map<string, number>();
+  const dailyLowValueCommitCounts = new Map<string, number>();
   const batchUpdates: Array<{
     id: string;
     basePoints: number;
@@ -56,9 +82,20 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
   }> = [];
 
   for (const ev of events) {
-    const dayKey = `${ev.contributorId}:${ev.type}:${ev.occurredAt.toISOString().slice(0, 10)}`;
+    const dayIso = ev.occurredAt.toISOString().slice(0, 10);
+    const dayKey = `${ev.contributorId}:${ev.type}:${dayIso}`;
     const priorCount = dailyCounts.get(dayKey) ?? 0;
     dailyCounts.set(dayKey, priorCount + 1);
+
+    let priorLowValueCommits = 0;
+    if (
+      ev.type === "COMMIT" &&
+      ev.meaningfulLines < weights.antiGaming.lowValueCommitMaxLines
+    ) {
+      const lowKey = `${ev.contributorId}:${dayIso}`;
+      priorLowValueCommits = dailyLowValueCommitCounts.get(lowKey) ?? 0;
+      dailyLowValueCommitCounts.set(lowKey, priorLowValueCommits + 1);
+    }
 
     const meta = (ev.metadata ?? {}) as Record<string, unknown>;
     const repoTierWeight = repoWeightMap.get(ev.repositoryId) ?? ev.repoTierWeight;
@@ -82,6 +119,7 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
         issueBodyLength: typeof meta.issueBodyLength === "number" ? meta.issueBodyLength : 0,
         isStructuredIssue: Boolean(meta.isStructuredIssue),
         sameDayPriorCount: priorCount,
+        sameDayLowValueCommitCount: priorLowValueCommits,
       },
       weights
     );

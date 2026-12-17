@@ -26,6 +26,7 @@ export interface ScoreEventInput {
   issueBodyLength?: number;
   isStructuredIssue?: boolean;
   sameDayPriorCount?: number;
+  sameDayLowValueCommitCount?: number;
 }
 
 export interface ScoreResult {
@@ -40,7 +41,11 @@ export interface ScoreResult {
 export function computeAntiGamingFactor(
   type: EventType,
   sameDayPriorCount: number,
-  weights: ScoringWeights = DEFAULT_SCORING_WEIGHTS
+  weights: ScoringWeights = DEFAULT_SCORING_WEIGHTS,
+  commitContext?: {
+    meaningfulLines?: number;
+    sameDayLowValueCommitCount?: number;
+  }
 ): number {
   let limit = Infinity;
   if (type === "COMMIT") {
@@ -51,16 +56,34 @@ export function computeAntiGamingFactor(
     limit = weights.antiGaming.dailyReviewFullCreditLimit;
   }
 
-  if (sameDayPriorCount < limit) {
-    return 1.0;
+  let generalFactor = 1.0;
+  if (sameDayPriorCount >= limit) {
+    const excess = sameDayPriorCount - limit + 1;
+    const decayed = Math.pow(weights.antiGaming.diminishingStepFactor, excess);
+    generalFactor = Math.max(
+      weights.antiGaming.minAntiGamingFactor,
+      Number(decayed.toFixed(2))
+    );
   }
 
-  const excess = sameDayPriorCount - limit + 1;
-  const decayed = Math.pow(weights.antiGaming.diminishingStepFactor, excess);
-  return Math.max(
-    weights.antiGaming.minAntiGamingFactor,
-    Number(decayed.toFixed(2))
-  );
+  if (
+    type === "COMMIT" &&
+    commitContext?.meaningfulLines !== undefined &&
+    commitContext.meaningfulLines < weights.antiGaming.lowValueCommitMaxLines
+  ) {
+    const priorLowValue = commitContext.sameDayLowValueCommitCount ?? 0;
+    if (priorLowValue >= weights.antiGaming.dailyLowValueCommitLimit) {
+      const excess = priorLowValue - weights.antiGaming.dailyLowValueCommitLimit + 1;
+      const decayed = Math.pow(weights.antiGaming.lowValueCommitDecayFactor, excess);
+      const lowValueFactor = Math.max(
+        weights.antiGaming.minLowValueCommitFactor,
+        Number(decayed.toFixed(2))
+      );
+      return Math.min(generalFactor, lowValueFactor);
+    }
+  }
+
+  return generalFactor;
 }
 
 export function scoreContributionEvent(
@@ -245,7 +268,60 @@ export function scoreContributionEvent(
     }
 
     case "COMMIT": {
-      basePoints = bp.COMMIT;
+      const loc = Math.max(0, input.meaningfulLines ?? 0);
+      const lowThreshold = weights.antiGaming.lowValueCommitMaxLines;
+      const isLowValue = loc < lowThreshold;
+
+      if (loc === 0) {
+        basePoints = Math.min(bp.COMMIT_TRIVIAL, 1);
+        multiplierDelta += qr.commitEmptyDiffPenalty;
+        rules.push({
+          code: "NO_SOURCE_DIFF",
+          label: "Zero meaningful source diff (assets/lockfiles only)",
+          delta: qr.commitEmptyDiffPenalty,
+          kind: "penalty",
+        });
+      } else if (isLowValue) {
+        basePoints = bp.COMMIT_TRIVIAL;
+        multiplierDelta += qr.commitLowValuePenalty;
+        rules.push({
+          code: "LOW_VALUE_COMMIT",
+          label: `Low-value micro commit (<${lowThreshold} meaningful lines)`,
+          delta: qr.commitLowValuePenalty,
+          kind: "penalty",
+        });
+      } else if (loc >= 150) {
+        basePoints = bp.COMMIT + bp.COMMIT_MAJOR_BONUS;
+        if (loc > 1500) {
+          multiplierDelta += qr.commitOversizedPenalty;
+          rules.push({
+            code: "OVERSIZED_COMMIT",
+            label: "Oversized bulk commit (>1,500 meaningful lines)",
+            delta: qr.commitOversizedPenalty,
+            kind: "penalty",
+          });
+        } else {
+          multiplierDelta += qr.commitSubstantiveValueBonus;
+          rules.push({
+            code: "MAJOR_COMMIT_VALUE",
+            label: "High-value major commit (≥150 meaningful lines)",
+            delta: qr.commitSubstantiveValueBonus,
+            kind: "bonus",
+          });
+        }
+      } else if (loc >= 40) {
+        basePoints = bp.COMMIT + bp.COMMIT_SUBSTANTIVE_BONUS;
+        multiplierDelta += qr.commitSubstantiveValueBonus;
+        rules.push({
+          code: "SUBSTANTIVE_COMMIT_VALUE",
+          label: "Substantive commit (40–149 meaningful lines)",
+          delta: qr.commitSubstantiveValueBonus,
+          kind: "bonus",
+        });
+      } else {
+        basePoints = bp.COMMIT;
+      }
+
       if (input.isConventionalCommit) {
         multiplierDelta += qr.commitConventionalBonus;
         rules.push({
@@ -255,12 +331,27 @@ export function scoreContributionEvent(
           kind: "bonus",
         });
       }
-      if ((input.meaningfulLines ?? 0) === 0) {
-        multiplierDelta += qr.commitEmptyDiffPenalty;
+
+      if (input.hasTests) {
+        multiplierDelta += qr.commitHasTestsBonus;
         rules.push({
-          code: "NO_SOURCE_DIFF",
-          label: "Zero meaningful source diff",
-          delta: qr.commitEmptyDiffPenalty,
+          code: "TESTS_INCLUDED",
+          label: "Includes test changes",
+          delta: qr.commitHasTestsBonus,
+          kind: "bonus",
+        });
+      }
+
+      if (
+        isLowValue &&
+        (input.sameDayLowValueCommitCount ?? 0) >=
+          weights.antiGaming.dailyLowValueCommitLimit
+      ) {
+        multiplierDelta += qr.commitSpamBurstPenalty;
+        rules.push({
+          code: "LOW_VALUE_COMMIT_SPAM",
+          label: `Commit spam protection (> ${weights.antiGaming.dailyLowValueCommitLimit} low-diff commits/day)`,
+          delta: qr.commitSpamBurstPenalty,
           kind: "penalty",
         });
       }
@@ -318,7 +409,13 @@ export function scoreContributionEvent(
   const antiGamingFactor = computeAntiGamingFactor(
     input.type,
     input.sameDayPriorCount ?? 0,
-    weights
+    weights,
+    input.type === "COMMIT"
+      ? {
+          meaningfulLines: Math.max(0, input.meaningfulLines ?? 0),
+          sameDayLowValueCommitCount: input.sameDayLowValueCommitCount ?? 0,
+        }
+      : undefined
   );
 
   if (antiGamingFactor < 1.0) {

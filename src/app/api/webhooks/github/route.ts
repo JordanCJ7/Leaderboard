@@ -2,13 +2,17 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import type { EventType } from "@prisma/client";
 import { isDatabaseConfigured, prisma } from "@/lib/db";
+import { getGitHubClient, isGitHubIngestionConfigured } from "@/lib/github/client";
 import {
   countPriorSameDayEvents,
+  countPriorSameDayLowValueCommits,
   ensureWebhookRepository,
+  hasGitHubDevelopmentLinkedIssue,
   upsertContributor,
 } from "@/lib/github/sync";
 import { scoreContributionEvent } from "@/lib/scoring/engine";
 import {
+  calculateMeaningfulLines,
   hasLinkedIssueReference,
   isBotLogin,
   isConventionalCommitMessage,
@@ -116,7 +120,57 @@ export async function POST(req: NextRequest) {
       const occurredAt = new Date(pr.merged_at ?? pr.created_at);
       const externalId = `pr:${repoPayload.id}:${pr.number}:${eventType}`;
       const bodyText = pr.body ?? "";
-      const meaningfulLines = (pr.additions ?? 0) + (pr.deletions ?? 0);
+
+      // Remove prior PR_OPENED event when PR is merged so points/deltas are never duplicated
+      if (pr.merged) {
+        await prisma.contributionEvent.deleteMany({
+          where: { externalId: `pr:${repoPayload.id}:${pr.number}:PR_OPENED` },
+        });
+      }
+
+      const [ownerName, repoName] = repoPayload.full_name.split("/");
+      let meaningfulLines = (pr.additions ?? 0) + (pr.deletions ?? 0);
+      let hasTests = false;
+      let totalAdditions = pr.additions ?? 0;
+      let totalDeletions = pr.deletions ?? 0;
+      let changedFiles = pr.changed_files ?? 0;
+      let linkedIssue = hasLinkedIssueReference(`${pr.title} ${bodyText}`);
+
+      if (isGitHubIngestionConfigured() && ownerName && repoName) {
+        try {
+          const octokit = getGitHubClient();
+          const { data: prFiles } = await octokit.rest.pulls.listFiles({
+            owner: ownerName,
+            repo: repoName,
+            pull_number: pr.number,
+            per_page: 100,
+          });
+          const summary = calculateMeaningfulLines(
+            prFiles.map((f) => ({
+              filename: f.filename,
+              additions: f.additions,
+              deletions: f.deletions,
+            }))
+          );
+          meaningfulLines = summary.meaningfulLines;
+          hasTests = summary.hasTests;
+          totalAdditions = summary.totalAdditions;
+          totalDeletions = summary.totalDeletions;
+          changedFiles = prFiles.length;
+
+          if (!linkedIssue) {
+            linkedIssue = await hasGitHubDevelopmentLinkedIssue(
+              octokit,
+              ownerName,
+              repoName,
+              pr.number
+            );
+          }
+        } catch {
+          // Keep payload fallback metrics
+        }
+      }
+
       const prior = await countPriorSameDayEvents(
         contributor.id,
         eventType,
@@ -129,8 +183,9 @@ export async function POST(req: NextRequest) {
           type: eventType,
           repoTierWeight: repoRecord.tierWeight,
           meaningfulLines,
-          changedFiles: pr.changed_files ?? 0,
-          hasLinkedIssue: hasLinkedIssueReference(`${pr.title} ${bodyText}`),
+          changedFiles,
+          hasLinkedIssue: linkedIssue,
+          hasTests,
           prBodyLength: bodyText.trim().length,
           sameDayPriorCount: prior,
         },
@@ -148,11 +203,12 @@ export async function POST(req: NextRequest) {
           title: `PR #${pr.number}: ${pr.title}`,
           url: pr.html_url,
           isPrivateRepo: repoRecord.isPrivate,
-          additions: pr.additions ?? 0,
-          deletions: pr.deletions ?? 0,
+          additions: totalAdditions,
+          deletions: totalDeletions,
           meaningfulLines,
-          changedFiles: pr.changed_files ?? 0,
-          hasLinkedIssue: hasLinkedIssueReference(`${pr.title} ${bodyText}`),
+          changedFiles,
+          hasLinkedIssue: linkedIssue,
+          hasTests,
           metadata: { prNumber: pr.number, prBodyLength: bodyText.trim().length },
           ...scored,
           qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
@@ -161,6 +217,12 @@ export async function POST(req: NextRequest) {
           occurredAt,
           title: `PR #${pr.number}: ${pr.title}`,
           isPrivateRepo: repoRecord.isPrivate,
+          additions: totalAdditions,
+          deletions: totalDeletions,
+          meaningfulLines,
+          changedFiles,
+          hasLinkedIssue: linkedIssue,
+          hasTests,
           ...scored,
           qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
         },
@@ -395,24 +457,71 @@ export async function POST(req: NextRequest) {
         htmlUrl: sender.html_url,
       });
 
+      const [ownerName, repoName] = repoPayload.full_name.split("/");
+      const octokit = isGitHubIngestionConfigured() ? getGitHubClient() : null;
+
       for (const c of commits.slice(0, 20)) {
         const externalId = `commit:${repoPayload.id}:${c.id}`;
         const occurredAt = new Date(c.timestamp || Date.now());
         const isConv = isConventionalCommitMessage(c.message);
-        const prior = await countPriorSameDayEvents(
-          contributor.id,
-          "COMMIT",
-          occurredAt,
-          externalId
-        );
+
+        let filesSummary = {
+          meaningfulLines: 10,
+          hasTests: false,
+          totalAdditions: 0,
+          totalDeletions: 0,
+          meaningfulFilesCount: 1,
+        };
+
+        if (octokit && ownerName && repoName) {
+          try {
+            const { data: fullCommit } = await octokit.rest.repos.getCommit({
+              owner: ownerName,
+              repo: repoName,
+              ref: c.id,
+            });
+            if (fullCommit.parents && fullCommit.parents.length > 1) {
+              continue; // Skip merge commits
+            }
+            if (fullCommit.files) {
+              filesSummary = calculateMeaningfulLines(
+                fullCommit.files.map((f) => ({
+                  filename: f.filename,
+                  additions: f.additions,
+                  deletions: f.deletions,
+                }))
+              );
+            }
+          } catch {
+            // Keep fallback summary
+          }
+        }
+
+        const [prior, priorLowValue] = await Promise.all([
+          countPriorSameDayEvents(
+            contributor.id,
+            "COMMIT",
+            occurredAt,
+            externalId
+          ),
+          countPriorSameDayLowValueCommits(
+            contributor.id,
+            occurredAt,
+            weights.antiGaming.lowValueCommitMaxLines,
+            externalId
+          ),
+        ]);
 
         const scored = scoreContributionEvent(
           {
             type: "COMMIT",
             repoTierWeight: repoRecord.tierWeight,
-            meaningfulLines: 10,
+            meaningfulLines: filesSummary.meaningfulLines,
+            changedFiles: filesSummary.meaningfulFilesCount,
+            hasTests: filesSummary.hasTests,
             isConventionalCommit: isConv,
             sameDayPriorCount: prior,
+            sameDayLowValueCommitCount: priorLowValue,
           },
           weights
         );
@@ -428,12 +537,21 @@ export async function POST(req: NextRequest) {
             title: c.message.split(/\r?\n/)[0]?.slice(0, 140) || "Commit",
             url: c.url,
             isPrivateRepo: repoRecord.isPrivate,
-            meaningfulLines: 10,
+            additions: filesSummary.totalAdditions,
+            deletions: filesSummary.totalDeletions,
+            meaningfulLines: filesSummary.meaningfulLines,
+            changedFiles: filesSummary.meaningfulFilesCount,
+            hasTests: filesSummary.hasTests,
             isConventionalCommit: isConv,
             ...scored,
             qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
           },
           update: {
+            additions: filesSummary.totalAdditions,
+            deletions: filesSummary.totalDeletions,
+            meaningfulLines: filesSummary.meaningfulLines,
+            changedFiles: filesSummary.meaningfulFilesCount,
+            hasTests: filesSummary.hasTests,
             ...scored,
             qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
           },

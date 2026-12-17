@@ -132,6 +132,84 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(computeAntiGamingFactor("COMMIT", 12)).toBe(0.15);
   });
 
+  it("tiers commit scores by meaningful source diff and blocks micro-commit spamming", () => {
+    const emptyDiff = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 0,
+    });
+    expect(emptyDiff.basePoints).toBe(1);
+    expect(emptyDiff.qualityMultiplier).toBe(0.7);
+    expect(emptyDiff.finalScore).toBe(0.7);
+
+    const microCommit = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 3,
+      sameDayLowValueCommitCount: 0,
+    });
+    expect(microCommit.basePoints).toBe(1.5);
+    expect(microCommit.qualityMultiplier).toBe(0.75);
+    expect(microCommit.qualityBreakdown.map((r) => r.code)).toContain("LOW_VALUE_COMMIT");
+
+    const spamMicroCommit = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 2,
+      sameDayPriorCount: 2,
+      sameDayLowValueCommitCount: 2,
+    });
+    expect(spamMicroCommit.antiGamingFactor).toBe(0.35);
+    expect(spamMicroCommit.qualityMultiplier).toBe(0.5);
+    expect(spamMicroCommit.qualityBreakdown.map((r) => r.code)).toContain(
+      "LOW_VALUE_COMMIT_SPAM"
+    );
+
+    const substantiveCommit = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 80,
+      isConventionalCommit: true,
+      hasTests: true,
+    });
+    expect(substantiveCommit.basePoints).toBe(6);
+    expect(substantiveCommit.qualityMultiplier).toBe(1.3);
+    expect(substantiveCommit.finalScore).toBe(7.8);
+
+    const majorCommit = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 220,
+      isConventionalCommit: true,
+    });
+    expect(majorCommit.basePoints).toBe(8);
+    expect(majorCommit.qualityMultiplier).toBe(1.2);
+    expect(majorCommit.finalScore).toBe(9.6);
+
+    const oversizedCommit = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 2000,
+    });
+    expect(oversizedCommit.qualityMultiplier).toBe(0.85);
+    expect(oversizedCommit.qualityBreakdown.map((r) => r.code)).toContain(
+      "OVERSIZED_COMMIT"
+    );
+
+    // 10 spam micro-commits in one day should still score far less than 1 substantive tested commit
+    let spamTotal = 0;
+    for (let i = 0; i < 10; i++) {
+      spamTotal += scoreContributionEvent({
+        type: "COMMIT",
+        repoTierWeight: 1.0,
+        meaningfulLines: 2,
+        sameDayPriorCount: i,
+        sameDayLowValueCommitCount: i,
+      }).finalScore;
+    }
+    expect(spamTotal).toBeLessThan(substantiveCommit.finalScore);
+  });
+
   it("infers default SLIIT SESC repository tiers accurately", () => {
     expect(inferDefaultRepoTier("events-portal", false).tier).toBe("PRODUCTION");
     expect(inferDefaultRepoTier("Year3-Sem2", false).tier).toBe("ACADEMIC");

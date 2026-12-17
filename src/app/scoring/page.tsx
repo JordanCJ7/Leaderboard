@@ -50,7 +50,7 @@ export default async function ScoringFormulaPage() {
               },
               {
                 name: "Pull Request Opened",
-                pts: `${weights.basePoints.PR_OPENED} pts`,
+                pts: `${weights.basePoints.PR_OPENED} pts (superseded upon merge — never double-counted)`,
               },
               {
                 name: "Substantive Code Review",
@@ -58,7 +58,7 @@ export default async function ScoringFormulaPage() {
               },
               {
                 name: "Standalone Default-Branch Commit",
-                pts: `${weights.basePoints.COMMIT} pts (merge & bot commits excluded)`,
+                pts: `${weights.basePoints.COMMIT_TRIVIAL} pts (<${weights.antiGaming.lowValueCommitMaxLines} LOC) · ${weights.basePoints.COMMIT} pts (10–39) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_SUBSTANTIVE_BONUS} pts (40–149) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_MAJOR_BONUS} pts (150+)`,
               },
               {
                 name: "Detailed Issue Opened (≥60 chars)",
@@ -154,13 +154,17 @@ export default async function ScoringFormulaPage() {
             {[
               `+${weights.qualityRules.prCiPassed.toFixed(2)} — PR CI checks passed (or ${weights.qualityRules.prCiFailed.toFixed(2)} if failed)`,
               `+${weights.qualityRules.prHasTests.toFixed(2)} — PR includes unit/integration test files`,
-              `+${weights.qualityRules.prLinkedIssue.toFixed(2)} — PR links to a tracked issue (Closes #123)`,
+              `+${weights.qualityRules.prLinkedIssue.toFixed(2)} — PR links to a tracked issue (Closes #123 or GitHub Development panel)`,
               `+${weights.qualityRules.prClearDescription.toFixed(2)} — Clear PR summary (≥80 characters)`,
               `${weights.qualityRules.prOversizedPenalty.toFixed(2)} — Oversized PR (>1,500 meaningful lines)`,
               `${weights.qualityRules.prNoMeaningfulLinesPenalty.toFixed(2)} — Noise-only PR (lockfiles/assets only)`,
               `+${weights.qualityRules.reviewInlineCommentsBonus.toFixed(2)} — Review with ≥2 inline code comments`,
               `+${weights.qualityRules.reviewLedToChangesBonus.toFixed(2)} — Review requested changes that improved code`,
               `+${weights.qualityRules.commitConventionalBonus.toFixed(2)} — Conventional Commit prefix (feat:, fix:, refactor:)`,
+              `+${weights.qualityRules.commitSubstantiveValueBonus.toFixed(2)} — Substantive / Major commit (≥40 meaningful lines, ≤1,500)`,
+              `+${weights.qualityRules.commitHasTestsBonus.toFixed(2)} — Commit includes unit/integration test changes`,
+              `${weights.qualityRules.commitLowValuePenalty.toFixed(2)} — Low-value micro commit (<${weights.antiGaming.lowValueCommitMaxLines} meaningful lines)`,
+              `${weights.qualityRules.commitSpamBurstPenalty.toFixed(2)} — Commit spam burst (> ${weights.antiGaming.dailyLowValueCommitLimit} low-diff commits/day)`,
               `+${weights.qualityRules.issueStructuredBonus.toFixed(2)} — Structured issue report with markdown checklist/headings`,
             ].map((rule) => (
               <li key={rule} className="flex items-start gap-2">
@@ -202,13 +206,20 @@ export default async function ScoringFormulaPage() {
             </li>
             <li>
               <strong className="text-[var(--text-primary)]">
-                Daily Diminishing Returns:
+                Daily Diminishing Returns &amp; Micro-Commit Spam Shield:
               </strong>{" "}
               After {weights.antiGaming.dailyCommitFullCreditLimit} commits or{" "}
               {weights.antiGaming.dailyIssueCommentFullCreditLimit} issue actions
               in a single UTC day, additional events decay by{" "}
               {weights.antiGaming.diminishingStepFactor}x per step (floor{" "}
-              {weights.antiGaming.minAntiGamingFactor}x).
+              {weights.antiGaming.minAntiGamingFactor}x). Low-diff micro commits
+              (&lt;{weights.antiGaming.lowValueCommitMaxLines} meaningful lines)
+              face a stricter cap of{" "}
+              {weights.antiGaming.dailyLowValueCommitLimit}/day before decaying by{" "}
+              {weights.antiGaming.lowValueCommitDecayFactor}x per step (floor{" "}
+              {weights.antiGaming.minLowValueCommitFactor}x) plus a{" "}
+              {weights.qualityRules.commitSpamBurstPenalty.toFixed(2)} quality
+              penalty.
             </li>
             <li>
               <strong className="text-[var(--text-primary)]">

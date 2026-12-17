@@ -9,6 +9,9 @@ export interface ScoringWeights {
     CODE_REVIEW_SUBSTANTIVE: number;
     CODE_REVIEW_SHALLOW: number;
     COMMIT: number;
+    COMMIT_TRIVIAL: number;
+    COMMIT_SUBSTANTIVE_BONUS: number;
+    COMMIT_MAJOR_BONUS: number;
     ISSUE_OPENED_DETAILED: number;
     ISSUE_OPENED_MINIMAL: number;
     ISSUE_TRIAGED: number;
@@ -27,13 +30,22 @@ export interface ScoringWeights {
     reviewDetailedBodyBonus: number;
     reviewShallowPenalty: number;
     commitConventionalBonus: number;
+    commitHasTestsBonus: number;
+    commitSubstantiveValueBonus: number;
+    commitLowValuePenalty: number;
     commitEmptyDiffPenalty: number;
+    commitSpamBurstPenalty: number;
+    commitOversizedPenalty: number;
     issueStructuredBonus: number;
     minMultiplier: number;
     maxMultiplier: number;
   };
   antiGaming: {
     dailyCommitFullCreditLimit: number;
+    lowValueCommitMaxLines: number;
+    dailyLowValueCommitLimit: number;
+    lowValueCommitDecayFactor: number;
+    minLowValueCommitFactor: number;
     dailyIssueCommentFullCreditLimit: number;
     dailyReviewFullCreditLimit: number;
     diminishingStepFactor: number;
@@ -50,6 +62,9 @@ export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
     CODE_REVIEW_SUBSTANTIVE: 12,
     CODE_REVIEW_SHALLOW: 2,
     COMMIT: 4,
+    COMMIT_TRIVIAL: 1.5,
+    COMMIT_SUBSTANTIVE_BONUS: 2,
+    COMMIT_MAJOR_BONUS: 4,
     ISSUE_OPENED_DETAILED: 6,
     ISSUE_OPENED_MINIMAL: 2,
     ISSUE_TRIAGED: 5,
@@ -73,13 +88,22 @@ export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
     reviewDetailedBodyBonus: 0.1,
     reviewShallowPenalty: -0.5,
     commitConventionalBonus: 0.1,
+    commitHasTestsBonus: 0.1,
+    commitSubstantiveValueBonus: 0.1,
+    commitLowValuePenalty: -0.25,
     commitEmptyDiffPenalty: -0.3,
+    commitSpamBurstPenalty: -0.35,
+    commitOversizedPenalty: -0.15,
     issueStructuredBonus: 0.15,
     minMultiplier: 0.5,
     maxMultiplier: 1.5,
   },
   antiGaming: {
     dailyCommitFullCreditLimit: 8,
+    lowValueCommitMaxLines: 10,
+    dailyLowValueCommitLimit: 2,
+    lowValueCommitDecayFactor: 0.35,
+    minLowValueCommitFactor: 0.05,
     dailyIssueCommentFullCreditLimit: 10,
     dailyReviewFullCreditLimit: 12,
     diminishingStepFactor: 0.5,
