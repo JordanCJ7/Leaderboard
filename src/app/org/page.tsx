@@ -125,6 +125,66 @@ export default async function OrgPulsePage({
             </div>
           </div>
 
+          {/* Org Quality by Factor */}
+          <div className="surface-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Organization Quality by Factor
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Average quality multiplier broken down across PR delivery, code reviews, commits, and issues
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                {
+                  label: "PR Quality",
+                  value: data.kpis.qualityByFactor.pr,
+                  count: data.kpis.qualityByFactor.counts.pr,
+                  unit: "PRs",
+                },
+                {
+                  label: "Review Quality",
+                  value: data.kpis.qualityByFactor.review,
+                  count: data.kpis.qualityByFactor.counts.review,
+                  unit: "reviews",
+                },
+                {
+                  label: "Commit Quality",
+                  value: data.kpis.qualityByFactor.commit,
+                  count: data.kpis.qualityByFactor.counts.commit,
+                  unit: "commits",
+                },
+                {
+                  label: "Issue Quality",
+                  value: data.kpis.qualityByFactor.issue,
+                  count: data.kpis.qualityByFactor.counts.issue,
+                  unit: "issues",
+                },
+              ].map((factor) => (
+                <div key={factor.label} className="surface-elevated p-3.5">
+                  <div className="text-xs font-medium text-[var(--text-secondary)]">
+                    {factor.label}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    {factor.value !== null ? (
+                      <QualityBadge multiplier={factor.value} />
+                    ) : (
+                      <span className="text-xs font-medium text-[var(--text-muted)]">
+                        No data
+                      </span>
+                    )}
+                    <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {factor.count} {factor.unit}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <OrgPulseCharts
             timeline={data.timeline}
             typeMix={data.typeMix}

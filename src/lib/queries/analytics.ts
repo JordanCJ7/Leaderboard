@@ -10,6 +10,110 @@ export type LeaderboardTrack =
   | "reviewers"
   | "maintainers"
   | "quality";
+export type QualityFactor = "overall" | "pr" | "review" | "commit" | "issue";
+
+export interface FactorQualityBreakdown {
+  overall: number;
+  pr: number | null;
+  review: number | null;
+  commit: number | null;
+  issue: number | null;
+  counts: {
+    overall: number;
+    pr: number;
+    review: number;
+    commit: number;
+    issue: number;
+  };
+}
+
+interface QualityAccumulator {
+  overallSum: number;
+  overallCount: number;
+  prSum: number;
+  prCount: number;
+  reviewSum: number;
+  reviewCount: number;
+  commitSum: number;
+  commitCount: number;
+  issueSum: number;
+  issueCount: number;
+}
+
+function createQualityAccumulator(): QualityAccumulator {
+  return {
+    overallSum: 0,
+    overallCount: 0,
+    prSum: 0,
+    prCount: 0,
+    reviewSum: 0,
+    reviewCount: 0,
+    commitSum: 0,
+    commitCount: 0,
+    issueSum: 0,
+    issueCount: 0,
+  };
+}
+
+function recordQualityEvent(
+  acc: QualityAccumulator,
+  type: EventType,
+  qualityMultiplier: number,
+  antiGamingFactor: number
+) {
+  // Exclude self-reviews (antiGamingFactor === 0) from quality averages
+  if (type === "CODE_REVIEW" && antiGamingFactor === 0) {
+    return;
+  }
+
+  acc.overallSum += qualityMultiplier;
+  acc.overallCount += 1;
+
+  if (type === "PR_MERGED" || type === "PR_OPENED") {
+    acc.prSum += qualityMultiplier;
+    acc.prCount += 1;
+  } else if (type === "CODE_REVIEW") {
+    acc.reviewSum += qualityMultiplier;
+    acc.reviewCount += 1;
+  } else if (type === "COMMIT") {
+    acc.commitSum += qualityMultiplier;
+    acc.commitCount += 1;
+  } else if (type === "ISSUE_OPENED" || type === "ISSUE_TRIAGED") {
+    acc.issueSum += qualityMultiplier;
+    acc.issueCount += 1;
+  }
+}
+
+function finalizeQualityBreakdown(
+  acc: QualityAccumulator
+): FactorQualityBreakdown {
+  return {
+    overall:
+      acc.overallCount > 0
+        ? Number((acc.overallSum / acc.overallCount).toFixed(2))
+        : 1.0,
+    pr: acc.prCount > 0 ? Number((acc.prSum / acc.prCount).toFixed(2)) : null,
+    review:
+      acc.reviewCount > 0
+        ? Number((acc.reviewSum / acc.reviewCount).toFixed(2))
+        : null,
+    commit:
+      acc.commitCount > 0
+        ? Number((acc.commitSum / acc.commitCount).toFixed(2))
+        : null,
+    issue:
+      acc.issueCount > 0
+        ? Number((acc.issueSum / acc.issueCount).toFixed(2))
+        : null,
+    counts: {
+      overall: acc.overallCount,
+      pr: acc.prCount,
+      review: acc.reviewCount,
+      commit: acc.commitCount,
+      issue: acc.issueCount,
+    },
+  };
+}
 
 export function getRangeStartDate(range: TimeRange): Date | null {
   if (range === "all") return null;
@@ -28,6 +132,7 @@ export interface LeaderboardEntry {
   orgRole: string | null;
   totalScore: number;
   avgQualityMultiplier: number;
+  qualityByFactor: FactorQualityBreakdown;
   eventsCount: number;
   prsMerged: number;
   prsOpened: number;
@@ -42,6 +147,7 @@ export interface LeaderboardResponse {
   dbReady: boolean;
   range: TimeRange;
   track: LeaderboardTrack;
+  qualityFactor: QualityFactor;
   entries: LeaderboardEntry[];
   summary: {
     totalContributors: number;
@@ -54,11 +160,13 @@ export interface LeaderboardResponse {
 export async function getLeaderboardData(options: {
   range?: TimeRange;
   track?: LeaderboardTrack;
+  qualityFactor?: QualityFactor;
   search?: string;
   canViewPrivate: boolean;
 }): Promise<LeaderboardResponse> {
   const range = options.range ?? "30d";
   const track = options.track ?? "overall";
+  const qualityFactor = options.qualityFactor ?? "overall";
   const search = options.search?.trim().toLowerCase() ?? "";
 
   if (!isDatabaseConfigured()) {
@@ -66,6 +174,7 @@ export async function getLeaderboardData(options: {
       dbReady: false,
       range,
       track,
+      qualityFactor,
       entries: [],
       summary: {
         totalContributors: 0,
@@ -90,6 +199,7 @@ export async function getLeaderboardData(options: {
           type: true,
           finalScore: true,
           qualityMultiplier: true,
+          antiGamingFactor: true,
           isPrivateRepo: true,
           contributor: {
             select: {
@@ -124,7 +234,7 @@ export async function getLeaderboardData(options: {
         htmlUrl: string | null;
         orgRole: string | null;
         totalScore: number;
-        qualitySum: number;
+        qualityAcc: QualityAccumulator;
         eventsCount: number;
         prsMerged: number;
         prsOpened: number;
@@ -147,7 +257,7 @@ export async function getLeaderboardData(options: {
           htmlUrl: c.htmlUrl,
           orgRole: c.orgRole,
           totalScore: 0,
-          qualitySum: 0,
+          qualityAcc: createQualityAccumulator(),
           eventsCount: 0,
           prsMerged: 0,
           prsOpened: 0,
@@ -161,7 +271,12 @@ export async function getLeaderboardData(options: {
       }
 
       acc.totalScore += ev.finalScore;
-      acc.qualitySum += ev.qualityMultiplier;
+      recordQualityEvent(
+        acc.qualityAcc,
+        ev.type,
+        ev.qualityMultiplier,
+        ev.antiGamingFactor
+      );
       acc.eventsCount += 1;
       if (ev.isPrivateRepo) acc.privateContributionsCount += 1;
 
@@ -192,6 +307,8 @@ export async function getLeaderboardData(options: {
         }
       }
 
+      const qualityByFactor = finalizeQualityBreakdown(acc.qualityAcc);
+
       return {
         rank: 0,
         login: acc.login,
@@ -200,10 +317,8 @@ export async function getLeaderboardData(options: {
         htmlUrl: acc.htmlUrl,
         orgRole: acc.orgRole,
         totalScore: Number(acc.totalScore.toFixed(1)),
-        avgQualityMultiplier:
-          acc.eventsCount > 0
-            ? Number((acc.qualitySum / acc.eventsCount).toFixed(2))
-            : 1.0,
+        avgQualityMultiplier: qualityByFactor.overall,
+        qualityByFactor,
         eventsCount: acc.eventsCount,
         prsMerged: acc.prsMerged,
         prsOpened: acc.prsOpened,
@@ -237,12 +352,32 @@ export async function getLeaderboardData(options: {
         (a, b) => b.issuesCount - a.issuesCount || b.totalScore - a.totalScore
       );
     } else if (track === "quality") {
-      list = list.filter((item) => item.eventsCount >= 3);
-      list.sort(
-        (a, b) =>
-          b.avgQualityMultiplier - a.avgQualityMultiplier ||
-          b.totalScore - a.totalScore
-      );
+      if (qualityFactor === "overall") {
+        list = list.filter((item) => item.eventsCount >= 3);
+        list.sort(
+          (a, b) =>
+            b.avgQualityMultiplier - a.avgQualityMultiplier ||
+            b.totalScore - a.totalScore
+        );
+      } else {
+        const minTwo = list.filter(
+          (item) =>
+            item.qualityByFactor.counts[qualityFactor] >= 2 &&
+            item.qualityByFactor[qualityFactor] !== null
+        );
+        list =
+          minTwo.length > 0
+            ? minTwo
+            : list.filter((item) => item.qualityByFactor[qualityFactor] !== null);
+        list.sort(
+          (a, b) =>
+            (b.qualityByFactor[qualityFactor] ?? 0) -
+              (a.qualityByFactor[qualityFactor] ?? 0) ||
+            b.qualityByFactor.counts[qualityFactor] -
+              a.qualityByFactor.counts[qualityFactor] ||
+            b.totalScore - a.totalScore
+        );
+      }
     } else {
       list.sort((a, b) => b.totalScore - a.totalScore);
     }
@@ -254,6 +389,7 @@ export async function getLeaderboardData(options: {
       dbReady: true,
       range,
       track,
+      qualityFactor,
       entries: ranked,
       summary: {
         totalContributors: ranked.length,
@@ -267,6 +403,7 @@ export async function getLeaderboardData(options: {
       dbReady: false,
       range,
       track,
+      qualityFactor,
       entries: [],
       summary: {
         totalContributors: 0,
@@ -324,7 +461,7 @@ export async function getContributorProfile(
   if (!contributor) return null;
 
   let totalScore = 0;
-  let qualitySum = 0;
+  const qualityAcc = createQualityAccumulator();
   let prsMerged = 0;
   let reviews = 0;
   let commits = 0;
@@ -334,7 +471,12 @@ export async function getContributorProfile(
 
   const receiptEvents: ReceiptEventItem[] = contributor.events.map((ev) => {
     totalScore += ev.finalScore;
-    qualitySum += ev.qualityMultiplier;
+    recordQualityEvent(
+      qualityAcc,
+      ev.type,
+      ev.qualityMultiplier,
+      ev.antiGamingFactor
+    );
     activeDays.add(ev.occurredAt.toISOString().slice(0, 10));
 
     if (ev.type === "PR_MERGED") prsMerged += 1;
@@ -381,10 +523,8 @@ export async function getContributorProfile(
     };
   });
 
-  const avgQuality =
-    contributor.events.length > 0
-      ? Number((qualitySum / contributor.events.length).toFixed(2))
-      : 1.0;
+  const qualityByFactor = finalizeQualityBreakdown(qualityAcc);
+  const avgQuality = qualityByFactor.overall;
 
   // Normalized 0-100 radar axes
   const radarData = [
@@ -415,6 +555,7 @@ export async function getContributorProfile(
     stats: {
       totalScore: Number(totalScore.toFixed(1)),
       avgQualityMultiplier: avgQuality,
+      qualityByFactor,
       eventsCount: contributor.events.length,
       prsMerged,
       reviews,
@@ -441,6 +582,7 @@ export async function getOrgPulseData(
         reviewsCompleted: 0,
         issuesHandled: 0,
         avgQualityMultiplier: 1.0,
+        qualityByFactor: finalizeQualityBreakdown(createQualityAccumulator()),
         totalRepos: 0,
         privateReposCount: 0,
         activeReposCount: 0,
@@ -486,7 +628,7 @@ export async function getOrgPulseData(
   let prsMerged = 0;
   let reviewsCompleted = 0;
   let issuesHandled = 0;
-  let qualitySum = 0;
+  const qualityAcc = createQualityAccumulator();
 
   const dayBuckets = new Map<
     string,
@@ -497,7 +639,12 @@ export async function getOrgPulseData(
   for (const ev of events) {
     activeContributorsSet.add(ev.contributor.login);
     activeReposSet.add(ev.repository.name);
-    qualitySum += ev.qualityMultiplier;
+    recordQualityEvent(
+      qualityAcc,
+      ev.type,
+      ev.qualityMultiplier,
+      ev.antiGamingFactor
+    );
 
     typeCounts.set(ev.type, (typeCounts.get(ev.type) ?? 0) + 1);
 
@@ -583,6 +730,8 @@ export async function getOrgPulseData(
     };
   });
 
+  const orgQualityByFactor = finalizeQualityBreakdown(qualityAcc);
+
   return {
     dbReady: true,
     kpis: {
@@ -590,10 +739,8 @@ export async function getOrgPulseData(
       prsMerged,
       reviewsCompleted,
       issuesHandled,
-      avgQualityMultiplier:
-        events.length > 0
-          ? Number((qualitySum / events.length).toFixed(2))
-          : 1.0,
+      avgQualityMultiplier: orgQualityByFactor.overall,
+      qualityByFactor: orgQualityByFactor,
       totalRepos: repos.length,
       privateReposCount,
       activeReposCount: activeReposSet.size,

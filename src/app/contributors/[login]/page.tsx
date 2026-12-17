@@ -118,6 +118,70 @@ export default async function ContributorDetailPage({
         ))}
       </div>
 
+      {/* Quality of Work Breakdown by Factor */}
+      <div className="surface-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Quality of Work by Factor
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              Separate deterministic quality averages for pull requests, code reviews, commits, and issues
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <span>Overall:</span>
+            <QualityBadge multiplier={profile.stats.qualityByFactor.overall} />
+          </div>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            {
+              label: "PR Quality",
+              value: profile.stats.qualityByFactor.pr,
+              count: profile.stats.qualityByFactor.counts.pr,
+              unit: "PRs",
+            },
+            {
+              label: "Review Quality",
+              value: profile.stats.qualityByFactor.review,
+              count: profile.stats.qualityByFactor.counts.review,
+              unit: "reviews",
+            },
+            {
+              label: "Commit Quality",
+              value: profile.stats.qualityByFactor.commit,
+              count: profile.stats.qualityByFactor.counts.commit,
+              unit: "commits",
+            },
+            {
+              label: "Issue Quality",
+              value: profile.stats.qualityByFactor.issue,
+              count: profile.stats.qualityByFactor.counts.issue,
+              unit: "issues",
+            },
+          ].map((factor) => (
+            <div key={factor.label} className="surface-elevated p-3.5">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">
+                {factor.label}
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                {factor.value !== null ? (
+                  <QualityBadge multiplier={factor.value} />
+                ) : (
+                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                    No data
+                  </span>
+                )}
+                <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                  {factor.count} {factor.unit}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
       <ContributorCharts
         radarData={profile.radarData}
         repoDistribution={profile.repoDistribution}
