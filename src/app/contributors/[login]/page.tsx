@@ -1,10 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  Layers,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { getSession } from "@/lib/auth/session";
 import { getContributorProfile } from "@/lib/queries/analytics";
-import { formatScore } from "@/lib/utils";
-import { QualityBadge } from "@/components/Badges";
+import { cn, formatMultiplier, formatScore } from "@/lib/utils";
+import { QualityBadge, TierBadge } from "@/components/Badges";
 import { ContributorCharts } from "@/components/ContributorCharts";
 import { ScoreReceiptTable } from "@/components/ScoreReceiptTable";
 
@@ -86,6 +93,13 @@ export default async function ContributorDetailPage({
             <div className="text-2xl font-extrabold tabular-nums text-[var(--text-primary)]">
               {formatScore(profile.stats.totalScore)}
             </div>
+            {profile.multiRepo.multiplier > 1 && (
+              <div className="mt-0.5 text-[11px] font-medium tabular-nums text-[var(--accent-secondary)]">
+                {formatScore(profile.stats.rawScore)} raw ×{" "}
+                {formatMultiplier(profile.multiRepo.multiplier)} (+
+                {formatScore(profile.multiRepo.bonusPoints)})
+              </div>
+            )}
           </div>
           <div className="surface-elevated px-4 py-2.5">
             <div className="text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
@@ -180,6 +194,194 @@ export default async function ContributorDetailPage({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Cross-Repo Depth & Breadth Multiplier */}
+      <div className="surface-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Layers
+                className="h-4 w-4 text-[var(--accent-secondary)]"
+                aria-hidden="true"
+              />
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Cross-Repo Depth &amp; Breadth Bonus
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              Repos qualify with ≥{profile.multiRepoConfig.minScorePerRepo} raw
+              pts, ≥{profile.multiRepoConfig.minMergedPrsPerRepo} merged PRs, or
+              ≥{profile.multiRepoConfig.minSubstantiveReviewsPerRepo} substantive
+              reviews (tier-weighted credits).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ring-1",
+                profile.multiRepo.multiplier > 1
+                  ? profile.multiRepo.concentrationCapped
+                    ? "bg-amber-500/15 text-[var(--accent-amber)] ring-amber-500/30"
+                    : "bg-indigo-500/15 text-[var(--accent-secondary)] ring-indigo-500/30"
+                  : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] ring-[var(--border-subtle)]"
+              )}
+            >
+              {profile.multiRepo.tierLabel} ·{" "}
+              {formatMultiplier(profile.multiRepo.multiplier)}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="surface-elevated p-3.5">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Score Formula
+            </div>
+            <div className="mt-1 text-sm font-bold tabular-nums text-[var(--text-primary)]">
+              {formatScore(profile.multiRepo.rawScore)} ×{" "}
+              {formatMultiplier(profile.multiRepo.multiplier)}
+            </div>
+            <div className="mt-0.5 text-[11px] tabular-nums text-[var(--accent-emerald)]">
+              +{formatScore(profile.multiRepo.bonusPoints)} bonus pts
+            </div>
+          </div>
+
+          <div className="surface-elevated p-3.5">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Qualified Repos
+            </div>
+            <div className="mt-1 text-lg font-bold tabular-nums text-[var(--text-primary)]">
+              {profile.multiRepo.qualifiedReposCount}{" "}
+              <span className="text-xs font-normal text-[var(--text-secondary)]">
+                / {profile.multiRepo.totalReposTouched} touched
+              </span>
+            </div>
+          </div>
+
+          <div className="surface-elevated p-3.5">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Effective Repo Credits
+            </div>
+            <div className="mt-1 text-lg font-bold tabular-nums text-[var(--text-primary)]">
+              {profile.multiRepo.effectiveRepoCredits}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              Prod {profile.multiRepoConfig.tierCredits.PRODUCTION} · Comm{" "}
+              {profile.multiRepoConfig.tierCredits.COMMUNITY} · Acad{" "}
+              {profile.multiRepoConfig.tierCredits.ACADEMIC}
+            </div>
+          </div>
+
+          <div className="surface-elevated p-3.5">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Top Repo Share
+            </div>
+            <div className="mt-1 flex items-center gap-1.5 text-lg font-bold tabular-nums text-[var(--text-primary)]">
+              {Math.round(profile.multiRepo.topRepoShare * 100)}%
+              {profile.multiRepo.concentrationCapped && (
+                <ShieldAlert
+                  className="h-4 w-4 text-[var(--accent-amber)]"
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              {profile.multiRepo.concentrationCapped
+                ? `Capped at ${formatMultiplier(profile.multiRepoConfig.balancedSpreadCapMultiplier)} (> ${Math.round(profile.multiRepoConfig.maxSingleRepoShareForHighBonus * 100)}% in 1 repo)`
+                : "Balanced spread"}
+            </div>
+          </div>
+        </div>
+
+        {profile.multiRepo.nextTier && (
+          <div className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
+            Need{" "}
+            <strong className="text-[var(--text-primary)]">
+              {profile.multiRepo.nextTier.creditsNeeded}
+            </strong>{" "}
+            more qualified repo credits to unlock{" "}
+            <strong className="text-[var(--accent-secondary)]">
+              {profile.multiRepo.nextTier.label} (
+              {formatMultiplier(profile.multiRepo.nextTier.multiplier)})
+            </strong>
+            .
+          </div>
+        )}
+
+        {profile.multiRepo.repos.length > 0 && (
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Per-repository depth qualification breakdown"
+            className="table-wrapper mt-4"
+          >
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th>Tier</th>
+                  <th>Raw Score</th>
+                  <th>Merged PRs</th>
+                  <th>Substantive Reviews</th>
+                  <th>Share</th>
+                  <th>Depth Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profile.multiRepo.repos.map((repo) => (
+                  <tr key={repo.repositoryId}>
+                    <td className="font-medium text-[var(--text-primary)]">
+                      {repo.repositoryName}
+                    </td>
+                    <td>
+                      <TierBadge tier={repo.tier} />
+                    </td>
+                    <td className="tabular-nums">
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {formatScore(repo.rawScore)} pts
+                      </div>
+                      <div className="mt-1 h-1.5 w-20 overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                        <div
+                          className={cn(
+                            "h-full rounded-full",
+                            repo.qualified ? "bg-emerald-500" : "bg-sky-500"
+                          )}
+                          style={{ width: `${repo.scoreProgressPct}%` }}
+                        />
+                      </div>
+                    </td>
+                    <td className="tabular-nums">
+                      {repo.prsMerged} /{" "}
+                      {profile.multiRepoConfig.minMergedPrsPerRepo}
+                    </td>
+                    <td className="tabular-nums">
+                      {repo.substantiveReviews} /{" "}
+                      {profile.multiRepoConfig.minSubstantiveReviewsPerRepo}
+                    </td>
+                    <td className="tabular-nums text-[var(--text-secondary)]">
+                      {repo.sharePct}%
+                    </td>
+                    <td>
+                      {repo.qualified ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-emerald)] ring-1 ring-emerald-500/30">
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            Qualified (+{repo.tierCredit} cr)
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[var(--text-muted)]">
+                          {repo.scoreProgressPct}% of score gate
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <ContributorCharts

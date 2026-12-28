@@ -1,4 +1,4 @@
-import { CheckCircle2, ShieldAlert, Sparkles } from "lucide-react";
+import { CheckCircle2, Layers, ShieldAlert, Sparkles } from "lucide-react";
 import { getActiveScoringWeights } from "@/lib/scoring/recalculate";
 
 export const dynamic = "force-dynamic";
@@ -28,11 +28,19 @@ export default async function ScoringFormulaPage() {
         <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
           Master Score Formula
         </h2>
-        <div className="surface-elevated mt-3 overflow-x-auto px-5 py-4 font-mono text-sm font-semibold text-[var(--accent-primary)]">
-          Event Score = Base Points × Quality Multiplier (
-          {weights.qualityRules.minMultiplier}x –{" "}
-          {weights.qualityRules.maxMultiplier}x) × Repo Tier Weight ×
-          Anti-Gaming Factor
+        <div className="surface-elevated mt-3 space-y-2 overflow-x-auto px-5 py-4 font-mono text-sm font-semibold">
+          <div className="text-[var(--accent-primary)]">
+            Event Score = Base Points × Quality Multiplier (
+            {weights.qualityRules.minMultiplier}x –{" "}
+            {weights.qualityRules.maxMultiplier}x) × Repo Tier Weight ×
+            Anti-Gaming Factor
+          </div>
+          <div className="text-[var(--accent-secondary)]">
+            Contributor Score = (Σ Event Scores) × Multi-Repo Depth Multiplier (
+            1.00x –{" "}
+            {Math.max(...weights.multiRepo.tiers.map((t) => t.multiplier)).toFixed(2)}
+            x)
+          </div>
         </div>
       </div>
 
@@ -230,6 +238,125 @@ export default async function ScoringFormulaPage() {
               unauthenticated visitors.
             </li>
           </ul>
+        </div>
+      </div>
+      {/* Section 5: Depth-Gated Multi-Repo Contribution Multiplier */}
+      <div className="surface-card p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers
+              className="h-4 w-4 text-[var(--accent-secondary)]"
+              aria-hidden="true"
+            />
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              5. Depth-Gated Multi-Repo Contribution Multiplier (Breadth + Depth)
+            </h2>
+          </div>
+          <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-secondary)] ring-1 ring-indigo-500/30">
+            {weights.multiRepo.enabled ? "Active" : "Disabled"}
+          </span>
+        </div>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Contributors who deliver meaningful depth across multiple SLIIT SESC
+          repositories earn a progressive multiplier over single-repo work, while
+          drive-by 1-line touches are blocked by a per-repo depth gate and a
+          concentration guard.
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="space-y-3 text-xs text-[var(--text-secondary)]">
+            <div className="surface-elevated p-3.5">
+              <div className="font-semibold text-[var(--text-primary)]">
+                Qualifying Repo Depth Gate (any 1 required per repo)
+              </div>
+              <ul className="mt-2 space-y-1">
+                <li>
+                  • ≥{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {weights.multiRepo.minScorePerRepo} raw points
+                  </strong>{" "}
+                  in that repository, OR
+                </li>
+                <li>
+                  • ≥{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {weights.multiRepo.minMergedPrsPerRepo} merged PRs
+                  </strong>{" "}
+                  in that repository, OR
+                </li>
+                <li>
+                  • ≥{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {weights.multiRepo.minSubstantiveReviewsPerRepo} substantive
+                    code reviews
+                  </strong>{" "}
+                  (shallow LGTMs &amp; self-reviews excluded)
+                </li>
+              </ul>
+            </div>
+
+            <div className="surface-elevated p-3.5">
+              <div className="font-semibold text-[var(--text-primary)]">
+                Tier-Weighted Repo Credits &amp; Spread Guard
+              </div>
+              <p className="mt-1.5">
+                Each qualified repo awards{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {weights.multiRepo.tierCredits.PRODUCTION} credits
+                </strong>{" "}
+                (Production),{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {weights.multiRepo.tierCredits.COMMUNITY} credit
+                </strong>{" "}
+                (Community), or{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {weights.multiRepo.tierCredits.ACADEMIC} credits
+                </strong>{" "}
+                (Academic). If a single repository exceeds{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {Math.round(
+                    weights.multiRepo.maxSingleRepoShareForHighBonus * 100
+                  )}
+                  %
+                </strong>{" "}
+                of total raw score, the bonus is capped at{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {weights.multiRepo.balancedSpreadCapMultiplier.toFixed(2)}x
+                </strong>{" "}
+                to ensure genuine cross-org impact.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 text-sm">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <span>Qualified Repo Credits Tier</span>
+              <span>Multiplier</span>
+            </div>
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs">
+              <span className="text-[var(--text-secondary)]">
+                &lt; {weights.multiRepo.tiers[0]?.minCredits ?? 3} credits
+                (Single / Focused)
+              </span>
+              <span className="font-mono font-semibold text-[var(--text-secondary)]">
+                1.00x
+              </span>
+            </div>
+            {weights.multiRepo.tiers.map((tier) => (
+              <div
+                key={tier.label}
+                className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs"
+              >
+                <span className="font-medium text-[var(--text-primary)]">
+                  ≥ {tier.minCredits} credits — {tier.label}
+                </span>
+                <span className="font-mono font-bold text-[var(--accent-secondary)]">
+                  {tier.multiplier.toFixed(2)}x (+
+                  {Math.round((tier.multiplier - 1) * 100)}%)
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

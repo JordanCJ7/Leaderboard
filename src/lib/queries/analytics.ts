@@ -1,7 +1,14 @@
 import type { EventType, RepoTier } from "@prisma/client";
 import { isDatabaseConfigured, prisma } from "@/lib/db";
 import type { QualityRuleHit } from "@/lib/scoring/engine";
+import {
+  computeMultiRepoBonus,
+  isSubstantiveReviewEvent,
+  type MultiRepoBonusResult,
+  type RepoContributionSnapshot,
+} from "@/lib/scoring/multi-repo";
 import { maskEventForViewer } from "@/lib/scoring/privacy";
+import { getActiveScoringWeights } from "@/lib/scoring/recalculate";
 
 export type TimeRange = "7d" | "30d" | "90d" | "all";
 export type LeaderboardTrack =
@@ -9,7 +16,8 @@ export type LeaderboardTrack =
   | "builders"
   | "reviewers"
   | "maintainers"
-  | "quality";
+  | "quality"
+  | "cross_repo";
 export type QualityFactor = "overall" | "pr" | "review" | "commit" | "issue";
 
 export interface FactorQualityBreakdown {
@@ -130,6 +138,15 @@ export interface LeaderboardEntry {
   avatarUrl: string | null;
   htmlUrl: string | null;
   orgRole: string | null;
+  rawScore: number;
+  multiRepoMultiplier: number;
+  multiRepoBonusPoints: number;
+  qualifiedReposCount: number;
+  effectiveRepoCredits: number;
+  totalReposCount: number;
+  topRepoShare: number;
+  multiRepoConcentrationCapped: boolean;
+  multiRepoTierLabel: string;
   totalScore: number;
   avgQualityMultiplier: number;
   qualityByFactor: FactorQualityBreakdown;
@@ -188,7 +205,7 @@ export async function getLeaderboardData(options: {
   try {
     const startDate = getRangeStartDate(range);
 
-    const [events, lastSync] = await Promise.all([
+    const [events, lastSync, weights] = await Promise.all([
       prisma.contributionEvent.findMany({
         where: {
           ...(startDate ? { occurredAt: { gte: startDate } } : {}),
@@ -197,9 +214,14 @@ export async function getLeaderboardData(options: {
         },
         select: {
           type: true,
+          repositoryId: true,
+          basePoints: true,
           finalScore: true,
           qualityMultiplier: true,
           antiGamingFactor: true,
+          reviewCommentsCount: true,
+          reviewBodyLength: true,
+          reviewState: true,
           isPrivateRepo: true,
           contributor: {
             select: {
@@ -212,8 +234,10 @@ export async function getLeaderboardData(options: {
           },
           repository: {
             select: {
+              id: true,
               name: true,
               isPrivate: true,
+              tier: true,
             },
           },
         },
@@ -223,6 +247,7 @@ export async function getLeaderboardData(options: {
         orderBy: { finishedAt: "desc" },
         select: { finishedAt: true },
       }),
+      getActiveScoringWeights(),
     ]);
 
     const map = new Map<
@@ -233,7 +258,7 @@ export async function getLeaderboardData(options: {
         avatarUrl: string | null;
         htmlUrl: string | null;
         orgRole: string | null;
-        totalScore: number;
+        rawScore: number;
         qualityAcc: QualityAccumulator;
         eventsCount: number;
         prsMerged: number;
@@ -243,6 +268,7 @@ export async function getLeaderboardData(options: {
         issuesCount: number;
         privateContributionsCount: number;
         repoScores: Map<string, number>;
+        repoSnapshots: Map<string, RepoContributionSnapshot>;
       }
     >();
 
@@ -256,7 +282,7 @@ export async function getLeaderboardData(options: {
           avatarUrl: c.avatarUrl,
           htmlUrl: c.htmlUrl,
           orgRole: c.orgRole,
-          totalScore: 0,
+          rawScore: 0,
           qualityAcc: createQualityAccumulator(),
           eventsCount: 0,
           prsMerged: 0,
@@ -266,11 +292,12 @@ export async function getLeaderboardData(options: {
           issuesCount: 0,
           privateContributionsCount: 0,
           repoScores: new Map(),
+          repoSnapshots: new Map(),
         };
         map.set(c.login, acc);
       }
 
-      acc.totalScore += ev.finalScore;
+      acc.rawScore += ev.finalScore;
       recordQualityEvent(
         acc.qualityAcc,
         ev.type,
@@ -295,6 +322,25 @@ export async function getLeaderboardData(options: {
         repoLabel,
         (acc.repoScores.get(repoLabel) ?? 0) + ev.finalScore
       );
+
+      let snap = acc.repoSnapshots.get(ev.repositoryId);
+      if (!snap) {
+        snap = {
+          repositoryId: ev.repositoryId,
+          repositoryName: ev.repository.name,
+          isPrivate: ev.repository.isPrivate,
+          tier: ev.repository.tier,
+          rawScore: 0,
+          eventsCount: 0,
+          prsMerged: 0,
+          substantiveReviews: 0,
+        };
+        acc.repoSnapshots.set(ev.repositoryId, snap);
+      }
+      snap.rawScore += ev.finalScore;
+      snap.eventsCount += 1;
+      if (ev.type === "PR_MERGED") snap.prsMerged += 1;
+      if (isSubstantiveReviewEvent(ev, weights)) snap.substantiveReviews += 1;
     }
 
     let list: LeaderboardEntry[] = Array.from(map.values()).map((acc) => {
@@ -308,6 +354,11 @@ export async function getLeaderboardData(options: {
       }
 
       const qualityByFactor = finalizeQualityBreakdown(acc.qualityAcc);
+      const multiRepo = computeMultiRepoBonus(
+        Array.from(acc.repoSnapshots.values()),
+        acc.rawScore,
+        weights.multiRepo
+      );
 
       return {
         rank: 0,
@@ -316,7 +367,16 @@ export async function getLeaderboardData(options: {
         avatarUrl: acc.avatarUrl,
         htmlUrl: acc.htmlUrl,
         orgRole: acc.orgRole,
-        totalScore: Number(acc.totalScore.toFixed(1)),
+        rawScore: multiRepo.rawScore,
+        multiRepoMultiplier: multiRepo.multiplier,
+        multiRepoBonusPoints: multiRepo.bonusPoints,
+        qualifiedReposCount: multiRepo.qualifiedReposCount,
+        effectiveRepoCredits: multiRepo.effectiveRepoCredits,
+        totalReposCount: multiRepo.totalReposTouched,
+        topRepoShare: multiRepo.topRepoShare,
+        multiRepoConcentrationCapped: multiRepo.concentrationCapped,
+        multiRepoTierLabel: multiRepo.tierLabel,
+        totalScore: multiRepo.finalScore,
         avgQualityMultiplier: qualityByFactor.overall,
         qualityByFactor,
         eventsCount: acc.eventsCount,
@@ -350,6 +410,13 @@ export async function getLeaderboardData(options: {
     } else if (track === "maintainers") {
       list.sort(
         (a, b) => b.issuesCount - a.issuesCount || b.totalScore - a.totalScore
+      );
+    } else if (track === "cross_repo") {
+      list.sort(
+        (a, b) =>
+          b.effectiveRepoCredits - a.effectiveRepoCredits ||
+          b.qualifiedReposCount - a.qualifiedReposCount ||
+          b.totalScore - a.totalScore
       );
     } else if (track === "quality") {
       if (qualityFactor === "overall") {
@@ -439,38 +506,46 @@ export async function getContributorProfile(
 ) {
   if (!isDatabaseConfigured()) return null;
 
-  const contributor = await prisma.contributor.findUnique({
-    where: { login },
-    include: {
-      events: {
-        orderBy: { occurredAt: "desc" },
-        take: 150,
-        include: {
-          repository: {
-            select: {
-              name: true,
-              tier: true,
-              isPrivate: true,
+  const [contributor, weights] = await Promise.all([
+    prisma.contributor.findUnique({
+      where: { login },
+      include: {
+        events: {
+          where: {
+            repository: { tier: { not: "EXCLUDED" } },
+          },
+          orderBy: { occurredAt: "desc" },
+          include: {
+            repository: {
+              select: {
+                id: true,
+                name: true,
+                tier: true,
+                isPrivate: true,
+              },
             },
           },
         },
       },
-    },
-  });
+    }),
+    getActiveScoringWeights(),
+  ]);
 
   if (!contributor) return null;
 
-  let totalScore = 0;
+  let rawScore = 0;
   const qualityAcc = createQualityAccumulator();
   let prsMerged = 0;
   let reviews = 0;
   let commits = 0;
   let issues = 0;
   const repoBreakdownMap = new Map<string, number>();
+  const repoSnapshots = new Map<string, RepoContributionSnapshot>();
   const activeDays = new Set<string>();
+  const receiptEvents: ReceiptEventItem[] = [];
 
-  const receiptEvents: ReceiptEventItem[] = contributor.events.map((ev) => {
-    totalScore += ev.finalScore;
+  for (const ev of contributor.events) {
+    rawScore += ev.finalScore;
     recordQualityEvent(
       qualityAcc,
       ev.type,
@@ -502,29 +577,72 @@ export async function getContributorProfile(
       (repoBreakdownMap.get(masked.repositoryName) ?? 0) + ev.finalScore
     );
 
-    return {
-      id: ev.id,
-      type: ev.type,
-      occurredAt: ev.occurredAt.toISOString(),
-      title: masked.title,
-      url: masked.url,
-      isPrivateRepo: ev.isPrivateRepo,
-      repositoryName: masked.repositoryName,
-      repositoryTier: ev.repository.tier,
-      meaningfulLines: ev.meaningfulLines,
-      basePoints: ev.basePoints,
-      qualityMultiplier: ev.qualityMultiplier,
-      repoTierWeight: ev.repoTierWeight,
-      antiGamingFactor: ev.antiGamingFactor,
-      finalScore: ev.finalScore,
-      qualityBreakdown: Array.isArray(ev.qualityBreakdown)
-        ? (ev.qualityBreakdown as unknown as QualityRuleHit[])
-        : [],
-    };
-  });
+    let snap = repoSnapshots.get(ev.repositoryId);
+    if (!snap) {
+      snap = {
+        repositoryId: ev.repositoryId,
+        repositoryName: ev.repository.name,
+        isPrivate: ev.repository.isPrivate,
+        tier: ev.repository.tier,
+        rawScore: 0,
+        eventsCount: 0,
+        prsMerged: 0,
+        substantiveReviews: 0,
+      };
+      repoSnapshots.set(ev.repositoryId, snap);
+    }
+    snap.rawScore += ev.finalScore;
+    snap.eventsCount += 1;
+    if (ev.type === "PR_MERGED") snap.prsMerged += 1;
+    if (isSubstantiveReviewEvent(ev, weights)) snap.substantiveReviews += 1;
+
+    if (receiptEvents.length < 150) {
+      receiptEvents.push({
+        id: ev.id,
+        type: ev.type,
+        occurredAt: ev.occurredAt.toISOString(),
+        title: masked.title,
+        url: masked.url,
+        isPrivateRepo: ev.isPrivateRepo,
+        repositoryName: masked.repositoryName,
+        repositoryTier: ev.repository.tier,
+        meaningfulLines: ev.meaningfulLines,
+        basePoints: ev.basePoints,
+        qualityMultiplier: ev.qualityMultiplier,
+        repoTierWeight: ev.repoTierWeight,
+        antiGamingFactor: ev.antiGamingFactor,
+        finalScore: ev.finalScore,
+        qualityBreakdown: Array.isArray(ev.qualityBreakdown)
+          ? (ev.qualityBreakdown as unknown as QualityRuleHit[])
+          : [],
+      });
+    }
+  }
 
   const qualityByFactor = finalizeQualityBreakdown(qualityAcc);
   const avgQuality = qualityByFactor.overall;
+
+  const rawMultiRepo = computeMultiRepoBonus(
+    Array.from(repoSnapshots.values()),
+    rawScore,
+    weights.multiRepo
+  );
+
+  // Mask private repository names distinctly for unauthenticated viewers while preserving multi-repo depth visibility
+  let privateRepoIndex = 0;
+  const multiRepo: MultiRepoBonusResult = {
+    ...rawMultiRepo,
+    repos: rawMultiRepo.repos.map((r) => {
+      if (r.isPrivate && !canViewPrivate) {
+        privateRepoIndex += 1;
+        return {
+          ...r,
+          repositoryName: `Private Repo #${privateRepoIndex} (SESC Internal)`,
+        };
+      }
+      return r;
+    }),
+  };
 
   // Normalized 0-100 radar axes
   const radarData = [
@@ -535,6 +653,13 @@ export async function getContributorProfile(
     {
       metric: "Work Quality",
       value: Math.min(100, Math.round(((avgQuality - 0.5) / 1.0) * 100)),
+    },
+    {
+      metric: "Cross-Repo",
+      value: Math.min(
+        100,
+        Math.round((multiRepo.effectiveRepoCredits / 8) * 100)
+      ),
     },
     { metric: "Consistency", value: Math.min(100, activeDays.size * 6) },
   ];
@@ -553,7 +678,8 @@ export async function getContributorProfile(
       orgRole: contributor.orgRole,
     },
     stats: {
-      totalScore: Number(totalScore.toFixed(1)),
+      rawScore: multiRepo.rawScore,
+      totalScore: multiRepo.finalScore,
       avgQualityMultiplier: avgQuality,
       qualityByFactor,
       eventsCount: contributor.events.length,
@@ -563,6 +689,8 @@ export async function getContributorProfile(
       issues,
       activeDays: activeDays.size,
     },
+    multiRepo,
+    multiRepoConfig: weights.multiRepo,
     radarData,
     repoDistribution,
     receiptEvents,

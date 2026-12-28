@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     "reviewers",
     "maintainers",
     "quality",
+    "cross_repo",
   ].includes(trackParam)
     ? (trackParam as LeaderboardTrack)
     : "overall";

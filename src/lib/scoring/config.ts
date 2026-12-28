@@ -1,5 +1,22 @@
 import type { RepoTier } from "@prisma/client";
 
+export interface MultiRepoTierRule {
+  minCredits: number;
+  multiplier: number;
+  label: string;
+}
+
+export interface MultiRepoConfig {
+  enabled: boolean;
+  minScorePerRepo: number;
+  minMergedPrsPerRepo: number;
+  minSubstantiveReviewsPerRepo: number;
+  tierCredits: Record<RepoTier, number>;
+  maxSingleRepoShareForHighBonus: number;
+  balancedSpreadCapMultiplier: number;
+  tiers: MultiRepoTierRule[];
+}
+
 export interface ScoringWeights {
   basePoints: {
     PR_MERGED: number;
@@ -51,6 +68,7 @@ export interface ScoringWeights {
     diminishingStepFactor: number;
     minAntiGamingFactor: number;
   };
+  multiRepo: MultiRepoConfig;
 }
 
 export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
@@ -109,6 +127,26 @@ export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
     diminishingStepFactor: 0.5,
     minAntiGamingFactor: 0.15,
   },
+  multiRepo: {
+    enabled: true,
+    minScorePerRepo: 35,
+    minMergedPrsPerRepo: 2,
+    minSubstantiveReviewsPerRepo: 3,
+    tierCredits: {
+      PRODUCTION: 1.25,
+      COMMUNITY: 1.0,
+      ACADEMIC: 0.5,
+      EXCLUDED: 0.0,
+    },
+    maxSingleRepoShareForHighBonus: 0.85,
+    balancedSpreadCapMultiplier: 1.05,
+    tiers: [
+      { minCredits: 3, multiplier: 1.05, label: "Cross-Repo Active (3+)" },
+      { minCredits: 4, multiplier: 1.15, label: "Multi-Repo Core (4–5)" },
+      { minCredits: 6, multiplier: 1.25, label: "Org Pillar (6–7)" },
+      { minCredits: 8, multiplier: 1.35, label: "Org Architect (8+)" },
+    ],
+  },
 };
 
 const PRODUCTION_REPOS = new Set([
@@ -158,10 +196,23 @@ export function inferDefaultRepoTier(
 
 export function mergeScoringWeights(partial?: Partial<ScoringWeights> | null): ScoringWeights {
   if (!partial) return DEFAULT_SCORING_WEIGHTS;
+  const partialMultiRepo = partial.multiRepo as Partial<MultiRepoConfig> | undefined;
   return {
     basePoints: { ...DEFAULT_SCORING_WEIGHTS.basePoints, ...partial.basePoints },
     repoTiers: { ...DEFAULT_SCORING_WEIGHTS.repoTiers, ...partial.repoTiers },
     qualityRules: { ...DEFAULT_SCORING_WEIGHTS.qualityRules, ...partial.qualityRules },
     antiGaming: { ...DEFAULT_SCORING_WEIGHTS.antiGaming, ...partial.antiGaming },
+    multiRepo: {
+      ...DEFAULT_SCORING_WEIGHTS.multiRepo,
+      ...partialMultiRepo,
+      tierCredits: {
+        ...DEFAULT_SCORING_WEIGHTS.multiRepo.tierCredits,
+        ...partialMultiRepo?.tierCredits,
+      },
+      tiers:
+        Array.isArray(partialMultiRepo?.tiers) && partialMultiRepo.tiers.length > 0
+          ? partialMultiRepo.tiers
+          : DEFAULT_SCORING_WEIGHTS.multiRepo.tiers,
+    },
   };
 }

@@ -118,6 +118,7 @@ export function AdminDashboardClient({
         body: JSON.stringify({
           basePoints: weights.basePoints,
           repoTiers: weights.repoTiers,
+          multiRepo: weights.multiRepo,
         }),
       });
       const json = await res.json();
@@ -394,6 +395,161 @@ export function AdminDashboardClient({
               </label>
             );
           })}
+        </div>
+
+        {/* Multi-Repo Depth & Breadth Multiplier Settings */}
+        <div className="mt-6 border-t border-[var(--border-subtle)] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Depth-Gated Multi-Repo Multiplier (Breadth + Depth)
+              </h3>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Applied automatically at aggregation time (no historical event recalculation required).
+              </p>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={weights.multiRepo.enabled}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    multiRepo: {
+                      ...prev.multiRepo,
+                      enabled: e.target.checked,
+                    },
+                  }))
+                }
+                className="h-4 w-4 rounded border-[var(--border-strong)]"
+              />
+              Enable Multi-Repo Bonus
+            </label>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                Min Raw Score / Repo
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={weights.multiRepo.minScorePerRepo}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    multiRepo: {
+                      ...prev.multiRepo,
+                      minScorePerRepo: Number(e.target.value) || 0,
+                    },
+                  }))
+                }
+                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                Min Merged PRs / Repo
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={weights.multiRepo.minMergedPrsPerRepo}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    multiRepo: {
+                      ...prev.multiRepo,
+                      minMergedPrsPerRepo: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                    },
+                  }))
+                }
+                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                Min Substantive Reviews / Repo
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={weights.multiRepo.minSubstantiveReviewsPerRepo}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    multiRepo: {
+                      ...prev.multiRepo,
+                      minSubstantiveReviewsPerRepo: Math.max(
+                        0,
+                        Math.round(Number(e.target.value) || 0)
+                      ),
+                    },
+                  }))
+                }
+                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                Max Top Repo Share (0.1–1.0)
+              </span>
+              <input
+                type="number"
+                step="0.05"
+                min={0.1}
+                max={1}
+                value={weights.multiRepo.maxSingleRepoShareForHighBonus}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    multiRepo: {
+                      ...prev.multiRepo,
+                      maxSingleRepoShareForHighBonus: Math.min(
+                        1,
+                        Math.max(0.1, Number(e.target.value) || 0.85)
+                      ),
+                    },
+                  }))
+                }
+                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {weights.multiRepo.tiers.map((tier, idx) => (
+              <label key={tier.label} className="block space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  {tier.label} (≥{tier.minCredits} cr) Multiplier
+                </span>
+                <input
+                  type="number"
+                  step="0.05"
+                  min={1}
+                  max={3}
+                  value={tier.multiplier}
+                  onChange={(e) => {
+                    const nextVal = Math.max(1, Number(e.target.value) || 1);
+                    setWeights((prev) => ({
+                      ...prev,
+                      multiRepo: {
+                        ...prev.multiRepo,
+                        tiers: prev.multiRepo.tiers.map((t, i) =>
+                          i === idx ? { ...t, multiplier: nextVal } : t
+                        ),
+                      },
+                    }));
+                  }}
+                  className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
+                />
+              </label>
+            ))}
+          </div>
         </div>
       </div>
 
