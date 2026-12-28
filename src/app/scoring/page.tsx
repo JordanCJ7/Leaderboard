@@ -54,27 +54,27 @@ export default async function ScoringFormulaPage() {
             {[
               {
                 name: "Pull Request Merged",
-                pts: `${weights.basePoints.PR_MERGED} + up to ${weights.basePoints.PR_MERGED_LOC_BONUS_CAP} pts (log₂ scaled by meaningful LOC)`,
+                pts: `${weights.basePoints.PR_MERGED} + log₂(LOC) up to +${weights.basePoints.PR_MERGED_LOC_BONUS_CAP} + body context (+${weights.basePoints.PR_BODY_DETAILED_BONUS}/+${weights.basePoints.PR_BODY_COMPREHENSIVE_BONUS})`,
               },
               {
                 name: "Pull Request Opened",
-                pts: `${weights.basePoints.PR_OPENED} pts (superseded upon merge — never double-counted)`,
+                pts: `${weights.basePoints.PR_OPENED} + body context (+1/+2) (superseded upon merge)`,
               },
               {
-                name: "Substantive Code Review",
-                pts: `${weights.basePoints.CODE_REVIEW_SUBSTANTIVE} pts (shallow LGTM: ${weights.basePoints.CODE_REVIEW_SHALLOW} pts; self-review: 0 pts)`,
+                name: "Code Review (5–25 pts)",
+                pts: `${weights.basePoints.CODE_REVIEW_SHALLOW} (follow-up / minimal) · ${weights.basePoints.CODE_REVIEW_SUBSTANTIVE} · ${weights.basePoints.CODE_REVIEW_DETAILED} · ${weights.basePoints.CODE_REVIEW_DEEP} · ${weights.basePoints.CODE_REVIEW_COMPREHENSIVE} pts (self-review: 0)`,
               },
               {
                 name: "Standalone Default-Branch Commit",
-                pts: `${weights.basePoints.COMMIT_TRIVIAL} pts (<${weights.antiGaming.lowValueCommitMaxLines} LOC) · ${weights.basePoints.COMMIT} pts (10–39) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_SUBSTANTIVE_BONUS} pts (40–149) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_MAJOR_BONUS} pts (150+)`,
+                pts: `${weights.basePoints.COMMIT_TRIVIAL} (<${weights.antiGaming.lowValueCommitMaxLines} LOC) · ${weights.basePoints.COMMIT} (10–39) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_SUBSTANTIVE_BONUS} (40–149) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_MAJOR_BONUS} (150+) (+${weights.basePoints.COMMIT_BODY_BONUS} w/ body)`,
               },
               {
-                name: "Detailed Issue Opened (≥60 chars)",
-                pts: `${weights.basePoints.ISSUE_OPENED_DETAILED} pts (minimal: ${weights.basePoints.ISSUE_OPENED_MINIMAL} pts)`,
+                name: "Issue Opened (5–15 pts)",
+                pts: `${weights.basePoints.ISSUE_OPENED_MINIMAL} (<60 chars) · ${weights.basePoints.ISSUE_OPENED_DETAILED} (60–249) · ${weights.basePoints.ISSUE_OPENED_COMPREHENSIVE} (≥250 chars)`,
               },
               {
-                name: "Issue Triaged / Closed",
-                pts: `${weights.basePoints.ISSUE_TRIAGED} pts`,
+                name: "Maintainer Issue Triage & Comments (5–15 pts)",
+                pts: `${weights.basePoints.ISSUE_TRIAGED}–${weights.basePoints.ISSUE_TRIAGED_COMPREHENSIVE} pts (points-only — never lowers quality)`,
               },
             ].map((row) => (
               <div
@@ -154,26 +154,27 @@ export default async function ScoringFormulaPage() {
             </h2>
           </div>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Starts at 1.00x and adjusts deterministically within{" "}
-            {weights.qualityRules.minMultiplier}x–
-            {weights.qualityRules.maxMultiplier}x:
+            Context length drives Base Points only. Quality Multiplier measures
+            engineering hygiene symmetrically across all 4 factors within{" "}
+            {weights.qualityRules.minMultiplier.toFixed(2)}x–
+            {weights.qualityRules.maxMultiplier.toFixed(2)}x:
           </p>
           <ul className="mt-4 space-y-2 text-xs text-[var(--text-primary)]">
             {[
-              `+${weights.qualityRules.prCiPassed.toFixed(2)} — PR CI checks passed (or ${weights.qualityRules.prCiFailed.toFixed(2)} if failed)`,
+              `+${weights.qualityRules.prCiPassed.toFixed(2)} / ${weights.qualityRules.prCiFailed.toFixed(2)} — PR CI checks passed / failed`,
               `+${weights.qualityRules.prHasTests.toFixed(2)} — PR includes unit/integration test files`,
-              `+${weights.qualityRules.prLinkedIssue.toFixed(2)} — PR links to a tracked issue (Closes #123 or GitHub Development panel)`,
-              `+${weights.qualityRules.prClearDescription.toFixed(2)} — Clear PR summary (≥80 characters)`,
-              `${weights.qualityRules.prOversizedPenalty.toFixed(2)} — Oversized PR (>1,500 meaningful lines)`,
+              `+${weights.qualityRules.prLinkedIssue.toFixed(2)} — PR links tracked issue (Closes #123, Dev panel, or no-issue label)`,
+              `+${weights.qualityRules.prFocusedScopeBonus.toFixed(2)} — Focused PR scope (1–800 meaningful LOC); ${weights.qualityRules.prOversizedPenalty.toFixed(2)} if >1,500 LOC`,
               `${weights.qualityRules.prNoMeaningfulLinesPenalty.toFixed(2)} — Noise-only PR (lockfiles/assets only)`,
               `+${weights.qualityRules.reviewInlineCommentsBonus.toFixed(2)} — Review with ≥2 inline code comments`,
-              `+${weights.qualityRules.reviewLedToChangesBonus.toFixed(2)} — Review requested changes that improved code`,
+              `+${weights.qualityRules.reviewLedToChangesBonus.toFixed(2)} — Review requested changes`,
+              `+${weights.qualityRules.reviewConstructiveBonus.toFixed(2)} — Constructive review or completed follow-up approval loop (monotonic floor per PR)`,
               `+${weights.qualityRules.commitConventionalBonus.toFixed(2)} — Conventional Commit prefix (feat:, fix:, refactor:)`,
-              `+${weights.qualityRules.commitSubstantiveValueBonus.toFixed(2)} — Substantive / Major commit (≥40 meaningful lines, ≤1,500)`,
               `+${weights.qualityRules.commitHasTestsBonus.toFixed(2)} — Commit includes unit/integration test changes`,
-              `${weights.qualityRules.commitLowValuePenalty.toFixed(2)} — Low-value micro commit (<${weights.antiGaming.lowValueCommitMaxLines} meaningful lines)`,
+              `+${weights.qualityRules.commitCleanScopeBonus.toFixed(2)} — Atomic commit scope (1–500 LOC) or links issue (small surgical fixes are not penalized)`,
               `${weights.qualityRules.commitSpamBurstPenalty.toFixed(2)} — Commit spam burst (> ${weights.antiGaming.dailyLowValueCommitLimit} low-diff commits/day)`,
-              `+${weights.qualityRules.issueStructuredBonus.toFixed(2)} — Structured issue report with markdown checklist/headings`,
+              `+${weights.qualityRules.issueStructuredBonus.toFixed(2)} / +${weights.qualityRules.issueLabeledBonus.toFixed(2)} / +${weights.qualityRules.issueActionableTitleBonus.toFixed(2)} — Structured Markdown / labeled / actionable issue title`,
+              `${weights.qualityRules.issueMinimalPenalty.toFixed(2)} / ${weights.qualityRules.issueVagueTitlePenalty.toFixed(2)} — Empty issue (<20 chars) / vague unlabeled title (<10 chars)`,
             ].map((rule) => (
               <li key={rule} className="flex items-start gap-2">
                 <CheckCircle2
