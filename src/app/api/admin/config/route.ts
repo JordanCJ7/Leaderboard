@@ -30,7 +30,37 @@ const ScoringConfigSchema = z.object({
       ACADEMIC: z.number().min(0).max(5),
       EXCLUDED: z.number().min(0).max(5),
     })
-    .partial(),
+    .partial()
+    .optional(),
+  multiRepo: z
+    .object({
+      enabled: z.boolean(),
+      minScorePerRepo: z.number().min(0).max(500),
+      minMergedPrsPerRepo: z.number().int().min(0).max(50),
+      minSubstantiveReviewsPerRepo: z.number().int().min(0).max(50),
+      tierCredits: z
+        .object({
+          PRODUCTION: z.number().min(0).max(5),
+          COMMUNITY: z.number().min(0).max(5),
+          ACADEMIC: z.number().min(0).max(5),
+          EXCLUDED: z.number().min(0).max(5),
+        })
+        .partial(),
+      maxSingleRepoShareForHighBonus: z.number().min(0.1).max(1),
+      balancedSpreadCapMultiplier: z.number().min(1).max(2),
+      tiers: z
+        .array(
+          z.object({
+            minCredits: z.number().min(1).max(50),
+            multiplier: z.number().min(1).max(3),
+            label: z.string().min(1).max(60),
+          })
+        )
+        .min(1)
+        .max(10),
+    })
+    .partial()
+    .optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -63,6 +93,17 @@ export async function PATCH(req: NextRequest) {
     ...current,
     basePoints: { ...current.basePoints, ...parsed.data.basePoints },
     repoTiers: { ...current.repoTiers, ...parsed.data.repoTiers },
+    multiRepo: parsed.data.multiRepo
+      ? {
+          ...current.multiRepo,
+          ...parsed.data.multiRepo,
+          tierCredits: {
+            ...current.multiRepo.tierCredits,
+            ...parsed.data.multiRepo.tierCredits,
+          },
+          tiers: parsed.data.multiRepo.tiers ?? current.multiRepo.tiers,
+        }
+      : current.multiRepo,
   });
 
   await prisma.scoringConfig.upsert({

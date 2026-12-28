@@ -6,6 +6,7 @@ import {
   Award,
   GitCommitHorizontal,
   GitPullRequest,
+  Layers,
   Lock,
   MessageSquareCode,
   Search,
@@ -32,6 +33,7 @@ const RANGES: Array<{ value: TimeRange; label: string }> = [
 
 const TRACKS: Array<{ value: LeaderboardTrack; label: string }> = [
   { value: "overall", label: "Overall" },
+  { value: "cross_repo", label: "Cross-Repo" },
   { value: "builders", label: "PR Builders" },
   { value: "reviewers", label: "Code Reviewers" },
   { value: "maintainers", label: "Issue Maintainers" },
@@ -313,6 +315,23 @@ export function LeaderboardClient({
                       Cmt {formatMultiplier(entry.qualityByFactor.commit)}
                     </span>
                   )}
+                  <span
+                    title={`${entry.multiRepoTierLabel} · ${entry.qualifiedReposCount}/${entry.totalReposCount} qualified repos (${entry.effectiveRepoCredits} credits, top repo ${Math.round(entry.topRepoShare * 100)}%)`}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium",
+                      entry.multiRepoMultiplier > 1
+                        ? entry.multiRepoConcentrationCapped
+                          ? "bg-amber-500/15 text-[var(--accent-amber)]"
+                          : "bg-indigo-500/15 text-[var(--accent-secondary)]"
+                        : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                    )}
+                  >
+                    <Layers className="h-3 w-3" aria-hidden="true" />
+                    {entry.qualifiedReposCount}q repos
+                    {entry.multiRepoMultiplier > 1
+                      ? ` · ${formatMultiplier(entry.multiRepoMultiplier)}`
+                      : ""}
+                  </span>
                 </div>
 
                 <div className="mt-4 flex items-baseline justify-between border-t border-[var(--border-subtle)] pt-3">
@@ -323,6 +342,11 @@ export function LeaderboardClient({
                     <span className="ml-1 text-xs text-[var(--text-secondary)]">
                       pts
                     </span>
+                    {entry.multiRepoMultiplier > 1 && (
+                      <div className="text-[11px] tabular-nums text-[var(--accent-secondary)]">
+                        {formatScore(entry.rawScore)} × {formatMultiplier(entry.multiRepoMultiplier)}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)] tabular-nums">
                     <span title="Merged PRs">{entry.prsMerged} PRs</span>
@@ -352,6 +376,12 @@ export function LeaderboardClient({
               <th>Rank</th>
               <th>Contributor</th>
               <th>Score</th>
+              <th>
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                  Cross-Repo
+                </span>
+              </th>
               <th>{activeQualityLabel}</th>
               <th>Factor Quality</th>
               <th>
@@ -381,7 +411,7 @@ export function LeaderboardClient({
             {data.entries.length === 0 ? (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="py-10 text-center text-sm text-[var(--text-secondary)]"
                 >
                   No matching contributions found for this timeframe.
@@ -423,8 +453,41 @@ export function LeaderboardClient({
                       </div>
                     </Link>
                   </td>
-                  <td className="font-bold tabular-nums text-[var(--text-primary)]">
-                    {formatScore(entry.totalScore)}
+                  <td className="tabular-nums">
+                    <div className="font-bold text-[var(--text-primary)]">
+                      {formatScore(entry.totalScore)}
+                    </div>
+                    {entry.multiRepoMultiplier > 1 && (
+                      <div
+                        title={`Raw ${formatScore(entry.rawScore)} × ${formatMultiplier(entry.multiRepoMultiplier)} = ${formatScore(entry.totalScore)} (+${formatScore(entry.multiRepoBonusPoints)} bonus)`}
+                        className="text-[11px] font-medium text-[var(--accent-secondary)]"
+                      >
+                        {formatScore(entry.rawScore)} × {formatMultiplier(entry.multiRepoMultiplier)}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    <div
+                      title={`${entry.multiRepoTierLabel} · ${entry.qualifiedReposCount}/${entry.totalReposCount} qualified repos · ${entry.effectiveRepoCredits} credits · Top repo ${Math.round(entry.topRepoShare * 100)}%`}
+                      className="flex flex-col gap-0.5 tabular-nums"
+                    >
+                      <span
+                        className={cn(
+                          "inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1",
+                          entry.multiRepoMultiplier > 1
+                            ? entry.multiRepoConcentrationCapped
+                              ? "bg-amber-500/15 text-[var(--accent-amber)] ring-amber-500/30"
+                              : "bg-indigo-500/15 text-[var(--accent-secondary)] ring-indigo-500/30"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] ring-[var(--border-subtle)]"
+                        )}
+                      >
+                        {formatMultiplier(entry.multiRepoMultiplier)}
+                        {entry.multiRepoConcentrationCapped ? " cap" : ""}
+                      </span>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {entry.qualifiedReposCount}/{entry.totalReposCount} repos ({entry.effectiveRepoCredits} cr)
+                      </span>
+                    </div>
                   </td>
                   <td>
                     <QualityBadge multiplier={getActiveQualityValue(entry)} />
