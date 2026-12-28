@@ -69,11 +69,8 @@ function recordQualityEvent(
   qualityMultiplier: number,
   antiGamingFactor: number
 ) {
-  // Exclude self-reviews (antiGamingFactor === 0) and Option B points-only triage/comments from quality averages
+  // Exclude self-reviews (antiGamingFactor === 0) from quality averages
   if (type === "CODE_REVIEW" && antiGamingFactor === 0) {
-    return;
-  }
-  if (type === "ISSUE_TRIAGED") {
     return;
   }
 
