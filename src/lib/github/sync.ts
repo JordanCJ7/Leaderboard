@@ -7,7 +7,10 @@ import {
 } from "@/lib/scoring/config";
 import {
   calculateMeaningfulLines,
+  extractLabelNames,
   hasLinkedIssueReference,
+  hasMultiLineCommitBody,
+  hasNoIssueLabel,
   isBotLogin,
   isConventionalCommitMessage,
   isStructuredMarkdown,
@@ -94,6 +97,44 @@ async function countPriorSameDayLowValueCommits(
       ...(excludeExternalId ? { externalId: { not: excludeExternalId } } : {}),
     },
   });
+}
+
+async function getPriorPrReviewState(
+  contributorId: string,
+  repositoryId: string,
+  ghRepoId: number,
+  prNumber: number,
+  excludeExternalId?: string
+): Promise<{ maxQuality: number | null; count: number }> {
+  const prefix = `review:${ghRepoId}:${prNumber}:`;
+  const priorReviews = await prisma.contributionEvent.findMany({
+    where: {
+      contributorId,
+      repositoryId,
+      type: "CODE_REVIEW",
+      antiGamingFactor: { gt: 0 },
+      externalId: {
+        startsWith: prefix,
+        ...(excludeExternalId ? { not: excludeExternalId } : {}),
+      },
+    },
+    select: {
+      qualityMultiplier: true,
+    },
+  });
+
+  if (priorReviews.length === 0) {
+    return { maxQuality: null, count: 0 };
+  }
+
+  let maxQuality = 0;
+  for (const r of priorReviews) {
+    if (r.qualityMultiplier > maxQuality) {
+      maxQuality = r.qualityMultiplier;
+    }
+  }
+
+  return { maxQuality, count: priorReviews.length };
 }
 
 async function hasGitHubDevelopmentLinkedIssue(
@@ -481,127 +522,196 @@ export async function syncOrganization(options?: {
           existingIds.delete(openedExternalId);
         }
 
-        // Skip re-fetching files/CI/reviews for already-synced merged PRs (0 DB queries!)
-        if (isMerged && existingIds.has(externalId)) {
-          continue;
-        }
-
-        // Fetch PR files for meaningful diff metrics (capped at 100 files)
-        let filesSummary = {
-          meaningfulLines: 0,
-          hasTests: false,
-          totalAdditions: 0,
-          totalDeletions: 0,
-          meaningfulFilesCount: 0,
-        };
-        let filesCount = 0;
-
-        try {
-          const { data: prFiles } = await octokit.rest.pulls.listFiles({
-            owner: org,
-            repo: ghRepo.name,
-            pull_number: pr.number,
-            per_page: 100,
-          });
-          filesCount = prFiles.length;
-          filesSummary = calculateMeaningfulLines(
-            prFiles.map((f) => ({
-              filename: f.filename,
-              additions: f.additions,
-              deletions: f.deletions,
-            }))
-          );
-        } catch {
-          // Ignore file fetch failures on huge/locked PRs
-        }
-
+        const prLabels = extractLabelNames(pr.labels);
+        const noIssueLabel = hasNoIssueLabel(prLabels);
         const prBody = pr.body ?? "";
         const textLinkedIssue = hasLinkedIssueReference(
           `${pr.title} ${prBody}`
         );
-        const linkedIssue =
-          textLinkedIssue ||
-          (await hasGitHubDevelopmentLinkedIssue(
-            octokit,
-            org,
-            ghRepo.name,
-            pr.number
-          ));
 
-        const ciPassed = isMerged
-          ? await getPrCiPassedStatus(octokit, org, ghRepo.name, pr.head.sha)
-          : null;
+        // If merged PR already exists, refresh lightweight metadata (labels, body, linked issue)
+        // without re-fetching expensive file diffs, and still continue to sync any new reviews.
+        if (isMerged && existingIds.has(externalId)) {
+          const existingPr = await prisma.contributionEvent.findUnique({
+            where: { externalId },
+          });
+          if (existingPr) {
+            const linkedIssue =
+              existingPr.hasLinkedIssue ||
+              textLinkedIssue ||
+              (!noIssueLabel
+                ? await hasGitHubDevelopmentLinkedIssue(
+                    octokit,
+                    org,
+                    ghRepo.name,
+                    pr.number
+                  )
+                : false);
 
-        const priorCount = await countPriorSameDayEvents(
-          contributor.id,
-          eventType,
-          occurredAt,
-          externalId
-        );
+            const priorCount = await countPriorSameDayEvents(
+              contributor.id,
+              eventType,
+              existingPr.occurredAt,
+              externalId
+            );
 
-        const scored = scoreContributionEvent(
-          {
-            type: eventType,
-            repoTierWeight: effectiveTierWeight,
-            meaningfulLines: filesSummary.meaningfulLines,
-            changedFiles: filesCount,
-            hasLinkedIssue: linkedIssue,
-            ciPassed,
-            hasTests: filesSummary.hasTests,
-            prBodyLength: prBody.trim().length,
-            sameDayPriorCount: priorCount,
-          },
-          weights
-        );
+            const refreshed = scoreContributionEvent(
+              {
+                type: eventType,
+                repoTierWeight: effectiveTierWeight,
+                meaningfulLines: existingPr.meaningfulLines,
+                changedFiles: existingPr.changedFiles,
+                hasLinkedIssue: linkedIssue,
+                hasNoIssueLabel: noIssueLabel,
+                ciPassed: existingPr.ciPassed,
+                hasTests: existingPr.hasTests,
+                prBodyLength: prBody.trim().length,
+                sameDayPriorCount: priorCount,
+              },
+              weights
+            );
 
-        await prisma.contributionEvent.upsert({
-          where: { externalId },
-          create: {
-            externalId,
-            type: eventType,
-            contributorId: contributor.id,
-            repositoryId: repoRecord.id,
+            await prisma.contributionEvent.update({
+              where: { id: existingPr.id },
+              data: {
+                title: `PR #${pr.number}: ${pr.title}`,
+                hasLinkedIssue: linkedIssue,
+                metadata: {
+                  ...((existingPr.metadata ?? {}) as Record<string, unknown>),
+                  prNumber: pr.number,
+                  prBodyLength: prBody.trim().length,
+                  labels: prLabels,
+                  hasNoIssueLabel: noIssueLabel,
+                },
+                ...refreshed,
+                qualityBreakdown: JSON.parse(
+                  JSON.stringify(refreshed.qualityBreakdown)
+                ),
+              },
+            });
+            eventsProcessed += 1;
+          }
+        } else {
+          // Fetch PR files for meaningful diff metrics (capped at 100 files)
+          let filesSummary = {
+            meaningfulLines: 0,
+            hasTests: false,
+            totalAdditions: 0,
+            totalDeletions: 0,
+            meaningfulFilesCount: 0,
+          };
+          let filesCount = 0;
+
+          try {
+            const { data: prFiles } = await octokit.rest.pulls.listFiles({
+              owner: org,
+              repo: ghRepo.name,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            filesCount = prFiles.length;
+            filesSummary = calculateMeaningfulLines(
+              prFiles.map((f) => ({
+                filename: f.filename,
+                additions: f.additions,
+                deletions: f.deletions,
+              }))
+            );
+          } catch {
+            // Ignore file fetch failures on huge/locked PRs
+          }
+
+          const linkedIssue =
+            textLinkedIssue ||
+            (!noIssueLabel
+              ? await hasGitHubDevelopmentLinkedIssue(
+                  octokit,
+                  org,
+                  ghRepo.name,
+                  pr.number
+                )
+              : false);
+
+          const ciPassed = isMerged
+            ? await getPrCiPassedStatus(octokit, org, ghRepo.name, pr.head.sha)
+            : null;
+
+          const priorCount = await countPriorSameDayEvents(
+            contributor.id,
+            eventType,
             occurredAt,
-            title: `PR #${pr.number}: ${pr.title}`,
-            url: pr.html_url,
-            isPrivateRepo: repoRecord.isPrivate,
-            additions: filesSummary.totalAdditions,
-            deletions: filesSummary.totalDeletions,
-            meaningfulLines: filesSummary.meaningfulLines,
-            changedFiles: filesCount,
-            hasLinkedIssue: linkedIssue,
-            ciPassed,
-            hasTests: filesSummary.hasTests,
-            metadata: {
-              prNumber: pr.number,
-              prBodyLength: prBody.trim().length,
-            },
-            ...scored,
-            qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
-          },
-          update: {
-            occurredAt,
-            title: `PR #${pr.number}: ${pr.title}`,
-            url: pr.html_url,
-            isPrivateRepo: repoRecord.isPrivate,
-            additions: filesSummary.totalAdditions,
-            deletions: filesSummary.totalDeletions,
-            meaningfulLines: filesSummary.meaningfulLines,
-            changedFiles: filesCount,
-            hasLinkedIssue: linkedIssue,
-            ciPassed,
-            hasTests: filesSummary.hasTests,
-            metadata: {
-              prNumber: pr.number,
-              prBodyLength: prBody.trim().length,
-            },
-            ...scored,
-            qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
-          },
-        });
-        eventsProcessed += 1;
+            externalId
+          );
 
-        // 4. Sync PR Reviews & inline review comments
+          const scored = scoreContributionEvent(
+            {
+              type: eventType,
+              repoTierWeight: effectiveTierWeight,
+              meaningfulLines: filesSummary.meaningfulLines,
+              changedFiles: filesCount,
+              hasLinkedIssue: linkedIssue,
+              hasNoIssueLabel: noIssueLabel,
+              ciPassed,
+              hasTests: filesSummary.hasTests,
+              prBodyLength: prBody.trim().length,
+              sameDayPriorCount: priorCount,
+            },
+            weights
+          );
+
+          await prisma.contributionEvent.upsert({
+            where: { externalId },
+            create: {
+              externalId,
+              type: eventType,
+              contributorId: contributor.id,
+              repositoryId: repoRecord.id,
+              occurredAt,
+              title: `PR #${pr.number}: ${pr.title}`,
+              url: pr.html_url,
+              isPrivateRepo: repoRecord.isPrivate,
+              additions: filesSummary.totalAdditions,
+              deletions: filesSummary.totalDeletions,
+              meaningfulLines: filesSummary.meaningfulLines,
+              changedFiles: filesCount,
+              hasLinkedIssue: linkedIssue,
+              ciPassed,
+              hasTests: filesSummary.hasTests,
+              metadata: {
+                prNumber: pr.number,
+                prBodyLength: prBody.trim().length,
+                labels: prLabels,
+                hasNoIssueLabel: noIssueLabel,
+              },
+              ...scored,
+              qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
+            },
+            update: {
+              occurredAt,
+              title: `PR #${pr.number}: ${pr.title}`,
+              url: pr.html_url,
+              isPrivateRepo: repoRecord.isPrivate,
+              additions: filesSummary.totalAdditions,
+              deletions: filesSummary.totalDeletions,
+              meaningfulLines: filesSummary.meaningfulLines,
+              changedFiles: filesCount,
+              hasLinkedIssue: linkedIssue,
+              ciPassed,
+              hasTests: filesSummary.hasTests,
+              metadata: {
+                prNumber: pr.number,
+                prBodyLength: prBody.trim().length,
+                labels: prLabels,
+                hasNoIssueLabel: noIssueLabel,
+              },
+              ...scored,
+              qualityBreakdown: JSON.parse(JSON.stringify(scored.qualityBreakdown)),
+            },
+          });
+          eventsProcessed += 1;
+        }
+
+        // 4. Sync PR Reviews & inline review comments (chronological order, accurate per-review attribution)
         try {
           const [{ data: reviews }, { data: inlineComments }] =
             await Promise.all([
@@ -619,24 +729,40 @@ export async function syncOrganization(options?: {
               }),
             ]);
 
-          const commentCountByReviewer = new Map<string, number>();
+          const commentCountByReviewId = new Map<number, number>();
+          const unlinkedCommentCountByReviewer = new Map<string, number>();
           for (const comment of inlineComments) {
-            if (comment.user?.login) {
-              commentCountByReviewer.set(
+            if (typeof comment.pull_request_review_id === "number") {
+              commentCountByReviewId.set(
+                comment.pull_request_review_id,
+                (commentCountByReviewId.get(comment.pull_request_review_id) ?? 0) + 1
+              );
+            } else if (comment.user?.login) {
+              unlinkedCommentCountByReviewer.set(
                 comment.user.login,
-                (commentCountByReviewer.get(comment.user.login) ?? 0) + 1
+                (unlinkedCommentCountByReviewer.get(comment.user.login) ?? 0) + 1
               );
             }
           }
 
-          for (const review of reviews) {
-            if (!review.user || isBotLogin(review.user.login)) continue;
-            if (!review.submitted_at) continue;
+          const sortedReviews = [...reviews]
+            .filter((r) => r.user && !isBotLogin(r.user.login) && r.submitted_at)
+            .sort(
+              (a, b) =>
+                new Date(a.submitted_at ?? 0).getTime() -
+                new Date(b.submitted_at ?? 0).getTime()
+            );
+
+          const reviewerPrState = new Map<
+            string,
+            { maxQuality: number; count: number }
+          >();
+
+          for (const review of sortedReviews) {
+            if (!review.user || !review.submitted_at) continue;
 
             const reviewDate = new Date(review.submitted_at);
-            if (reviewDate < sinceDate) continue;
-            if (untilDate && reviewDate > untilDate) continue;
-
+            const isSelfReview = review.user.id === pr.user.id;
             const reviewer = await upsertContributor({
               githubId: review.user.id,
               login: review.user.login,
@@ -644,13 +770,30 @@ export async function syncOrganization(options?: {
               htmlUrl: review.user.html_url,
             });
 
-            const isSelfReview = review.user.id === pr.user.id;
-            const inlineCount =
-              commentCountByReviewer.get(review.user.login) ?? 0;
-            const reviewBodyLen = (review.body ?? "").trim().length;
-            const ledToChanges = review.state === "CHANGES_REQUESTED";
             const reviewExternalId = `review:${ghRepo.id}:${pr.number}:${review.id}`;
+            if (!reviewerPrState.has(reviewer.id)) {
+              const dbPrior = await getPriorPrReviewState(
+                reviewer.id,
+                repoRecord.id,
+                ghRepo.id,
+                pr.number,
+                reviewExternalId
+              );
+              reviewerPrState.set(reviewer.id, {
+                maxQuality: dbPrior.maxQuality ?? 0,
+                count: dbPrior.count,
+              });
+            }
 
+            const inlineCount =
+              commentCountByReviewId.get(review.id) ??
+              (unlinkedCommentCountByReviewer.get(review.user.login) ?? 0);
+            const reviewBody = review.body ?? "";
+            const reviewBodyLen = reviewBody.trim().length;
+            const hasStructuredFeedback = isStructuredMarkdown(reviewBody);
+            const ledToChanges = review.state === "CHANGES_REQUESTED";
+
+            const priorState = reviewerPrState.get(reviewer.id)!;
             const priorReviewCount = await countPriorSameDayEvents(
               reviewer.id,
               "CODE_REVIEW",
@@ -665,12 +808,31 @@ export async function syncOrganization(options?: {
                 reviewCommentsCount: inlineCount,
                 reviewState: review.state,
                 reviewBodyLength: reviewBodyLen,
+                reviewHasStructuredFeedback: hasStructuredFeedback,
                 ledToChanges,
                 isSelfReview,
+                priorPrReviewQuality:
+                  !isSelfReview && priorState.maxQuality > 0
+                    ? priorState.maxQuality
+                    : null,
+                priorPrReviewCount: !isSelfReview ? priorState.count : 0,
                 sameDayPriorCount: priorReviewCount,
               },
               weights
             );
+
+            if (!isSelfReview) {
+              reviewerPrState.set(reviewer.id, {
+                maxQuality: Math.max(
+                  priorState.maxQuality,
+                  reviewScored.qualityMultiplier
+                ),
+                count: priorState.count + 1,
+              });
+            }
+
+            if (reviewDate < sinceDate) continue;
+            if (untilDate && reviewDate > untilDate) continue;
 
             await prisma.contributionEvent.upsert({
               where: { externalId: reviewExternalId },
@@ -687,7 +849,11 @@ export async function syncOrganization(options?: {
                 reviewState: review.state,
                 reviewBodyLength: reviewBodyLen,
                 ledToChanges,
-                metadata: { isSelfReview, prNumber: pr.number },
+                metadata: {
+                  isSelfReview,
+                  prNumber: pr.number,
+                  reviewHasStructuredFeedback: hasStructuredFeedback,
+                },
                 ...reviewScored,
                 qualityBreakdown: JSON.parse(
                   JSON.stringify(reviewScored.qualityBreakdown)
@@ -701,7 +867,11 @@ export async function syncOrganization(options?: {
                 reviewState: review.state,
                 reviewBodyLength: reviewBodyLen,
                 ledToChanges,
-                metadata: { isSelfReview, prNumber: pr.number },
+                metadata: {
+                  isSelfReview,
+                  prNumber: pr.number,
+                  reviewHasStructuredFeedback: hasStructuredFeedback,
+                },
                 ...reviewScored,
                 qualityBreakdown: JSON.parse(
                   JSON.stringify(reviewScored.qualityBreakdown)
@@ -804,6 +974,9 @@ export async function syncOrganization(options?: {
             ),
           ]);
 
+          const commitHasBody = hasMultiLineCommitBody(message);
+          const commitHasLinkedIssue = hasLinkedIssueReference(message);
+
           const commitScored = scoreContributionEvent(
             {
               type: "COMMIT",
@@ -812,6 +985,8 @@ export async function syncOrganization(options?: {
               changedFiles: filesSummary.meaningfulFilesCount,
               hasTests: filesSummary.hasTests,
               isConventionalCommit: isConventional,
+              commitHasBody,
+              commitHasLinkedIssue,
               sameDayPriorCount: priorCommitCount,
               sameDayLowValueCommitCount: priorLowValueCommitCount,
             },
@@ -834,6 +1009,10 @@ export async function syncOrganization(options?: {
               changedFiles: filesSummary.meaningfulFilesCount,
               hasTests: filesSummary.hasTests,
               isConventionalCommit: isConventional,
+              metadata: {
+                commitHasBody,
+                commitHasLinkedIssue,
+              },
               ...commitScored,
               qualityBreakdown: JSON.parse(
                 JSON.stringify(commitScored.qualityBreakdown)
@@ -875,10 +1054,16 @@ export async function syncOrganization(options?: {
           });
 
           const createdAt = new Date(issue.created_at);
-          if (createdAt >= sinceDate && (!untilDate || createdAt <= untilDate)) {
+          const updatedAt = new Date(issue.updated_at);
+          if (
+            (createdAt >= sinceDate || updatedAt >= sinceDate) &&
+            (!untilDate || createdAt <= untilDate)
+          ) {
             const issueExternalId = `issue_opened:${ghRepo.id}:${issue.number}`;
             const body = issue.body ?? "";
             const structured = isStructuredMarkdown(body);
+            const issueLabels = extractLabelNames(issue.labels);
+            const issueTitleLength = issue.title.trim().length;
             const priorIssueCount = await countPriorSameDayEvents(
               author.id,
               "ISSUE_OPENED",
@@ -891,6 +1076,8 @@ export async function syncOrganization(options?: {
                 type: "ISSUE_OPENED",
                 repoTierWeight: effectiveTierWeight,
                 issueBodyLength: body.trim().length,
+                issueTitleLength,
+                issueHasLabels: issueLabels.length > 0,
                 isStructuredIssue: structured,
                 sameDayPriorCount: priorIssueCount,
               },
@@ -909,7 +1096,11 @@ export async function syncOrganization(options?: {
                 url: issue.html_url,
                 isPrivateRepo: repoRecord.isPrivate,
                 metadata: {
+                  issueNumber: issue.number,
                   issueBodyLength: body.trim().length,
+                  issueTitleLength,
+                  issueHasLabels: issueLabels.length > 0,
+                  labels: issueLabels,
                   isStructuredIssue: structured,
                 },
                 ...issueScored,
@@ -921,7 +1112,11 @@ export async function syncOrganization(options?: {
                 title: `Issue #${issue.number}: ${issue.title}`,
                 isPrivateRepo: repoRecord.isPrivate,
                 metadata: {
+                  issueNumber: issue.number,
                   issueBodyLength: body.trim().length,
+                  issueTitleLength,
+                  issueHasLabels: issueLabels.length > 0,
+                  labels: issueLabels,
                   isStructuredIssue: structured,
                 },
                 ...issueScored,
@@ -1039,5 +1234,6 @@ export {
   upsertContributor,
   countPriorSameDayEvents,
   countPriorSameDayLowValueCommits,
+  getPriorPrReviewState,
   hasGitHubDevelopmentLinkedIssue,
 };
