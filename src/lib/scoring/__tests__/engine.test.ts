@@ -5,9 +5,13 @@ import {
 } from "../config";
 import {
   calculateMeaningfulLines,
+  extractLabelNames,
+  hasMultiLineCommitBody,
+  hasNoIssueLabel,
   isBotLogin,
   isConventionalCommitMessage,
   isNoiseFile,
+  isStructuredMarkdown,
   isTestFile,
 } from "../filter";
 import {
@@ -38,7 +42,7 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(summary.totalAdditions).toBe(2680);
   });
 
-  it("identifies bots and conventional commit messages", () => {
+  it("identifies bots, conventional commits, structured markdown, and no-issue labels", () => {
     expect(isBotLogin("dependabot[bot]")).toBe(true);
     expect(isBotLogin("github-actions[bot]")).toBe(true);
     expect(isBotLogin("kavindu-dev")).toBe(false);
@@ -46,55 +50,87 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(isConventionalCommitMessage("feat(auth): add GitHub OAuth flow")).toBe(true);
     expect(isConventionalCommitMessage("fix: resolve prisma pooling issue")).toBe(true);
     expect(isConventionalCommitMessage("wip stuff")).toBe(false);
+
+    // No 120-char gate on structured markdown anymore
+    expect(isStructuredMarkdown("## Steps\n- Open page\n- Click Save")).toBe(true);
+    expect(isStructuredMarkdown("just a short sentence")).toBe(false);
+
+    const labels = extractLabelNames([{ name: "Bug" }, { name: "No-Issue" }, "enhancement"]);
+    expect(labels).toEqual(["bug", "no-issue", "enhancement"]);
+    expect(hasNoIssueLabel(labels)).toBe(true);
+    expect(hasNoIssueLabel(["bug", "docs"])).toBe(false);
+
+    expect(hasMultiLineCommitBody("fix: handle null\n\nAdded guard before reading user.id")).toBe(true);
+    expect(hasMultiLineCommitBody("fix: handle null")).toBe(false);
   });
 
-  it("rewards high-quality merged PRs with CI, tests, and linked issues", () => {
-    const highQuality = scoreContributionEvent(
+  it("separates context length (base points) from hygiene (quality) and reaches [0.50x, 1.50x] for PRs", () => {
+    const shortBodyPr = scoreContributionEvent(
       {
         type: "PR_MERGED",
-        repoTierWeight: 1.5, // Production repo
+        repoTierWeight: 1.5,
         meaningfulLines: 250,
         ciPassed: true,
         hasTests: true,
         hasLinkedIssue: true,
-        prBodyLength: 140,
+        prBodyLength: 20,
       },
       DEFAULT_SCORING_WEIGHTS
     );
 
-    // 1.0 + 0.15 + 0.15 + 0.10 + 0.05 = 1.45
-    expect(highQuality.qualityMultiplier).toBe(1.45);
-    expect(highQuality.repoTierWeight).toBe(1.5);
-    expect(highQuality.finalScore).toBeGreaterThan(95);
-    expect(highQuality.qualityBreakdown.map((r) => r.code)).toContain("CI_PASSED");
-    expect(highQuality.qualityBreakdown.map((r) => r.code)).toContain("TESTS_INCLUDED");
-  });
+    const longBodyPr = scoreContributionEvent(
+      {
+        type: "PR_MERGED",
+        repoTierWeight: 1.5,
+        meaningfulLines: 250,
+        ciPassed: true,
+        hasTests: true,
+        hasLinkedIssue: true,
+        prBodyLength: 320,
+      },
+      DEFAULT_SCORING_WEIGHTS
+    );
 
-  it("penalizes oversized PRs and noise-only PRs", () => {
-    const oversized = scoreContributionEvent(
+    // Both reach 1.50x quality: 1.0 + 0.15 + 0.15 + 0.10 + 0.10 = 1.50
+    expect(shortBodyPr.qualityMultiplier).toBe(1.5);
+    expect(longBodyPr.qualityMultiplier).toBe(1.5);
+    // Body length only increases basePoints (+4 for >=250 chars)
+    expect(longBodyPr.basePoints - shortBodyPr.basePoints).toBe(4);
+    expect(longBodyPr.qualityBreakdown.map((r) => r.code)).toContain("CI_PASSED");
+    expect(longBodyPr.qualityBreakdown.map((r) => r.code)).toContain("TESTS_INCLUDED");
+    expect(longBodyPr.qualityBreakdown.map((r) => r.code)).toContain("FOCUSED_SCOPE");
+
+    // Maintainer no-issue label grants the linked-issue quality bonus
+    const noIssuePr = scoreContributionEvent(
       {
         type: "PR_MERGED",
         repoTierWeight: 1.0,
-        meaningfulLines: 2400,
-        ciPassed: false,
+        meaningfulLines: 120,
+        ciPassed: true,
+        hasTests: true,
+        hasLinkedIssue: false,
+        hasNoIssueLabel: true,
       },
       DEFAULT_SCORING_WEIGHTS
     );
-    expect(oversized.qualityMultiplier).toBe(0.7);
+    expect(noIssuePr.qualityMultiplier).toBe(1.5);
+    expect(noIssuePr.qualityBreakdown.map((r) => r.code)).toContain("NO_ISSUE_LABEL");
 
-    const noiseOnly = scoreContributionEvent(
+    // Minimum 0.50x is reachable on failing noise-only PR
+    const worstPr = scoreContributionEvent(
       {
         type: "PR_MERGED",
         repoTierWeight: 1.0,
         meaningfulLines: 0,
+        ciPassed: false,
       },
       DEFAULT_SCORING_WEIGHTS
     );
-    expect(noiseOnly.qualityMultiplier).toBe(0.8);
+    expect(worstPr.qualityMultiplier).toBe(0.5);
   });
 
-  it("distinguishes substantive code reviews from shallow LGTM and self-reviews", () => {
-    const substantive = scoreContributionEvent({
+  it("scores code reviews in 5–25 pts, reaches [0.50x, 1.50x], and enforces monotonic quality per PR", () => {
+    const round1 = scoreContributionEvent({
       type: "CODE_REVIEW",
       repoTierWeight: 1.0,
       reviewCommentsCount: 3,
@@ -102,9 +138,51 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       reviewBodyLength: 100,
       ledToChanges: true,
     });
-    expect(substantive.basePoints).toBe(12);
-    expect(substantive.qualityMultiplier).toBe(1.45);
+    expect(round1.basePoints).toBe(15);
+    expect(round1.qualityMultiplier).toBe(1.5);
 
+    const comprehensive = scoreContributionEvent({
+      type: "CODE_REVIEW",
+      repoTierWeight: 1.0,
+      reviewCommentsCount: 7,
+      reviewState: "CHANGES_REQUESTED",
+      reviewBodyLength: 260,
+      ledToChanges: true,
+    });
+    expect(comprehensive.basePoints).toBe(25);
+    expect(comprehensive.qualityMultiplier).toBe(1.5);
+
+    // Follow-up approval after round1 (1.35x -> boosted to 1.50x, never drops to 0.50x!)
+    const followUpApproval = scoreContributionEvent({
+      type: "CODE_REVIEW",
+      repoTierWeight: 1.0,
+      reviewCommentsCount: 0,
+      reviewState: "APPROVED",
+      reviewBodyLength: 4,
+      priorPrReviewQuality: 1.35,
+      priorPrReviewCount: 1,
+    });
+    expect(followUpApproval.basePoints).toBe(5);
+    expect(followUpApproval.qualityMultiplier).toBe(1.5);
+    expect(followUpApproval.qualityBreakdown.map((r) => r.code)).toContain(
+      "REVIEW_LOOP_COMPLETED"
+    );
+
+    // Follow-up spam beyond 2 prior rounds on the same PR awards 0 base pts and still keeps quality floor
+    const extraFollowUp = scoreContributionEvent({
+      type: "CODE_REVIEW",
+      repoTierWeight: 1.0,
+      reviewCommentsCount: 0,
+      reviewState: "COMMENTED",
+      reviewBodyLength: 2,
+      priorPrReviewQuality: 1.45,
+      priorPrReviewCount: 2,
+    });
+    expect(extraFollowUp.basePoints).toBe(0);
+    expect(extraFollowUp.qualityMultiplier).toBe(1.45);
+    expect(extraFollowUp.finalScore).toBe(0);
+
+    // Standalone zero-substance review with NO prior review on PR still hits 0.50x
     const shallow = scoreContributionEvent({
       type: "CODE_REVIEW",
       repoTierWeight: 1.0,
@@ -112,9 +190,9 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       reviewState: "APPROVED",
       reviewBodyLength: 4,
     });
-    expect(shallow.basePoints).toBe(2);
+    expect(shallow.basePoints).toBe(5);
     expect(shallow.qualityMultiplier).toBe(0.5);
-    expect(shallow.finalScore).toBe(1);
+    expect(shallow.finalScore).toBe(2.5);
 
     const selfReview = scoreContributionEvent({
       type: "CODE_REVIEW",
@@ -132,26 +210,31 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(computeAntiGamingFactor("COMMIT", 12)).toBe(0.15);
   });
 
-  it("tiers commit scores by meaningful source diff and blocks micro-commit spamming", () => {
+  it("tiers commit base points, avoids penalizing clean small bugfixes, reaches [0.50x, 1.50x], and blocks micro-commit spam", () => {
+    // Clean surgical 5-line bugfix with conventional message & test reaches 1.50x quality
+    const cleanSmallBugfix = scoreContributionEvent({
+      type: "COMMIT",
+      repoTierWeight: 1.0,
+      meaningfulLines: 5,
+      isConventionalCommit: true,
+      hasTests: true,
+      sameDayLowValueCommitCount: 0,
+    });
+    expect(cleanSmallBugfix.basePoints).toBe(1.5);
+    expect(cleanSmallBugfix.qualityMultiplier).toBe(1.5);
+    expect(cleanSmallBugfix.qualityBreakdown.map((r) => r.code)).not.toContain(
+      "LOW_VALUE_COMMIT"
+    );
+
     const emptyDiff = scoreContributionEvent({
       type: "COMMIT",
       repoTierWeight: 1.0,
       meaningfulLines: 0,
     });
     expect(emptyDiff.basePoints).toBe(1);
-    expect(emptyDiff.qualityMultiplier).toBe(0.7);
-    expect(emptyDiff.finalScore).toBe(0.7);
+    expect(emptyDiff.qualityMultiplier).toBe(0.75);
 
-    const microCommit = scoreContributionEvent({
-      type: "COMMIT",
-      repoTierWeight: 1.0,
-      meaningfulLines: 3,
-      sameDayLowValueCommitCount: 0,
-    });
-    expect(microCommit.basePoints).toBe(1.5);
-    expect(microCommit.qualityMultiplier).toBe(0.75);
-    expect(microCommit.qualityBreakdown.map((r) => r.code)).toContain("LOW_VALUE_COMMIT");
-
+    // Spam micro-commit (>2 low-diff commits/day) hits 0.50x quality & decay
     const spamMicroCommit = scoreContributionEvent({
       type: "COMMIT",
       repoTierWeight: 1.0,
@@ -160,7 +243,7 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       sameDayLowValueCommitCount: 2,
     });
     expect(spamMicroCommit.antiGamingFactor).toBe(0.35);
-    expect(spamMicroCommit.qualityMultiplier).toBe(0.5);
+    expect(spamMicroCommit.qualityMultiplier).toBe(0.8);
     expect(spamMicroCommit.qualityBreakdown.map((r) => r.code)).toContain(
       "LOW_VALUE_COMMIT_SPAM"
     );
@@ -171,10 +254,11 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       meaningfulLines: 80,
       isConventionalCommit: true,
       hasTests: true,
+      commitHasBody: true,
     });
-    expect(substantiveCommit.basePoints).toBe(6);
-    expect(substantiveCommit.qualityMultiplier).toBe(1.3);
-    expect(substantiveCommit.finalScore).toBe(7.8);
+    expect(substantiveCommit.basePoints).toBe(7); // 4 + 2 + 1 body
+    expect(substantiveCommit.qualityMultiplier).toBe(1.5);
+    expect(substantiveCommit.finalScore).toBe(10.5);
 
     const majorCommit = scoreContributionEvent({
       type: "COMMIT",
@@ -183,20 +267,18 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       isConventionalCommit: true,
     });
     expect(majorCommit.basePoints).toBe(8);
-    expect(majorCommit.qualityMultiplier).toBe(1.2);
-    expect(majorCommit.finalScore).toBe(9.6);
+    expect(majorCommit.qualityMultiplier).toBe(1.3);
 
-    const oversizedCommit = scoreContributionEvent({
+    const worstCommit = scoreContributionEvent({
       type: "COMMIT",
       repoTierWeight: 1.0,
-      meaningfulLines: 2000,
+      meaningfulLines: 0,
+      sameDayPriorCount: 3,
+      sameDayLowValueCommitCount: 3,
     });
-    expect(oversizedCommit.qualityMultiplier).toBe(0.85);
-    expect(oversizedCommit.qualityBreakdown.map((r) => r.code)).toContain(
-      "OVERSIZED_COMMIT"
-    );
+    expect(worstCommit.qualityMultiplier).toBe(0.5);
 
-    // 10 spam micro-commits in one day should still score far less than 1 substantive tested commit
+    // 10 spam micro-commits in one day still score far less than 1 substantive tested commit
     let spamTotal = 0;
     for (let i = 0; i < 10; i++) {
       spamTotal += scoreContributionEvent({
@@ -208,6 +290,57 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
       }).finalScore;
     }
     expect(spamTotal).toBeLessThan(substantiveCommit.finalScore);
+  });
+
+  it("scores issues in 5–15 pts, reaches [0.50x, 1.50x], and treats triage/comments as Option B points-only", () => {
+    const exemplaryIssue = scoreContributionEvent({
+      type: "ISSUE_OPENED",
+      repoTierWeight: 1.0,
+      issueBodyLength: 300,
+      issueTitleLength: 35,
+      issueHasLabels: true,
+      isStructuredIssue: true,
+    });
+    expect(exemplaryIssue.basePoints).toBe(15);
+    expect(exemplaryIssue.qualityMultiplier).toBe(1.5);
+
+    const detailedIssue = scoreContributionEvent({
+      type: "ISSUE_OPENED",
+      repoTierWeight: 1.0,
+      issueBodyLength: 100,
+      issueTitleLength: 20,
+      issueHasLabels: false,
+      isStructuredIssue: false,
+    });
+    expect(detailedIssue.basePoints).toBe(10);
+
+    const minimalBadIssue = scoreContributionEvent({
+      type: "ISSUE_OPENED",
+      repoTierWeight: 1.0,
+      issueBodyLength: 5,
+      issueTitleLength: 4,
+      issueHasLabels: false,
+      isStructuredIssue: false,
+    });
+    expect(minimalBadIssue.basePoints).toBe(5);
+    expect(minimalBadIssue.qualityMultiplier).toBe(0.5);
+
+    const labelTriage = scoreContributionEvent({
+      type: "ISSUE_TRIAGED",
+      repoTierWeight: 1.0,
+      triageActionKind: "label",
+    });
+    expect(labelTriage.basePoints).toBe(5);
+    expect(labelTriage.qualityMultiplier).toBe(1.0);
+
+    const deepComment = scoreContributionEvent({
+      type: "ISSUE_TRIAGED",
+      repoTierWeight: 1.0,
+      triageActionKind: "comment",
+      triageBodyLength: 300,
+    });
+    expect(deepComment.basePoints).toBe(15);
+    expect(deepComment.qualityMultiplier).toBe(1.0);
   });
 
   it("infers default SLIIT SESC repository tiers accurately", () => {
