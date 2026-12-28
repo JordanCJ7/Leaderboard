@@ -67,8 +67,51 @@ export function hasLinkedIssueReference(text: string | null | undefined): boolea
 export function isStructuredMarkdown(text: string | null | undefined): boolean {
   if (!text) return false;
   const trimmed = text.trim();
-  if (trimmed.length < 120) return false;
-  return /(^|\n)(#{1,4}\s+|[-*]\s+|\d+\.\s+|```)/m.test(trimmed);
+  if (trimmed.length === 0) return false;
+  return /(^|\n)(#{1,4}\s+|[-*]\s+|\d+\.\s+|```|- \[[ xX]\])/m.test(trimmed);
+}
+
+export function extractLabelNames(
+  labels?: Array<string | { name?: string | null }> | null
+): string[] {
+  if (!labels || labels.length === 0) return [];
+  const result: string[] = [];
+  for (const label of labels) {
+    const raw = typeof label === "string" ? label : label?.name;
+    if (typeof raw === "string") {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized.length > 0) {
+        result.push(normalized);
+      }
+    }
+  }
+  return result;
+}
+
+export function hasNoIssueLabel(labels?: string[] | null): boolean {
+  if (!labels || labels.length === 0) return false;
+  return labels.some((label) => {
+    const normalized = label.trim().toLowerCase();
+    return (
+      normalized === "no-issue" ||
+      normalized === "no issue" ||
+      normalized === "no_issue"
+    );
+  });
+}
+
+export function isMaintainerAssociation(
+  association?: string | null
+): boolean {
+  if (!association) return false;
+  const upper = association.toUpperCase();
+  return upper === "OWNER" || upper === "MEMBER" || upper === "COLLABORATOR";
+}
+
+export function hasMultiLineCommitBody(message: string): boolean {
+  const lines = message.split(/\r?\n/).slice(1);
+  const body = lines.join("\n").trim();
+  return body.length >= 20;
 }
 
 export interface FileDiffSummary {

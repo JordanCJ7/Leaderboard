@@ -5,7 +5,12 @@ import {
   mergeScoringWeights,
   type ScoringWeights,
 } from "./config";
-import { scoreContributionEvent, type QualityRuleHit } from "./engine";
+import {
+  scoreContributionEvent,
+  type IssueTriageActionKind,
+  type QualityRuleHit,
+} from "./engine";
+import { hasLinkedIssueReference, hasNoIssueLabel } from "./filter";
 
 export async function getActiveScoringWeights(): Promise<ScoringWeights> {
   try {
@@ -68,9 +73,10 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
     });
   }
 
-  // Track per-contributor per-day per-event-type counts & low-value commit counts for exact anti-gaming recalculation
+  // Track per-contributor per-day per-event-type counts, low-value commit counts, and per-PR review quality floor
   const dailyCounts = new Map<string, number>();
   const dailyLowValueCommitCounts = new Map<string, number>();
+  const prReviewTracker = new Map<string, { maxQuality: number; count: number }>();
   const batchUpdates: Array<{
     id: string;
     basePoints: number;
@@ -99,6 +105,33 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
 
     const meta = (ev.metadata ?? {}) as Record<string, unknown>;
     const repoTierWeight = repoWeightMap.get(ev.repositoryId) ?? ev.repoTierWeight;
+    const labels = Array.isArray(meta.labels)
+      ? (meta.labels as unknown[]).filter((l): l is string => typeof l === "string")
+      : [];
+    const noIssueLabel = Boolean(meta.hasNoIssueLabel) || hasNoIssueLabel(labels);
+    const isSelfReview = Boolean(meta.isSelfReview);
+
+    let prReviewKey: string | null = null;
+    let priorPrReview: { maxQuality: number; count: number } | undefined;
+    if (ev.type === "CODE_REVIEW" && !isSelfReview) {
+      const metaPrNumber =
+        typeof meta.prNumber === "number" ? meta.prNumber : null;
+      const extMatch =
+        metaPrNumber === null
+          ? /^review:\d+:(\d+):/.exec(ev.externalId)
+          : null;
+      const prNumber =
+        metaPrNumber ?? (extMatch ? Number(extMatch[1]) : null);
+      if (prNumber !== null && Number.isFinite(prNumber)) {
+        prReviewKey = `${ev.contributorId}:${ev.repositoryId}:${prNumber}`;
+        priorPrReview = prReviewTracker.get(prReviewKey);
+      }
+    }
+
+    const issueTitleLen =
+      typeof meta.issueTitleLength === "number"
+        ? meta.issueTitleLength
+        : ev.title.replace(/^Issue #\d+:\s*/i, "").trim().length;
 
     const scored = scoreContributionEvent(
       {
@@ -107,22 +140,42 @@ export async function recalculateAllScores(updatedBy?: string): Promise<{
         meaningfulLines: ev.meaningfulLines,
         changedFiles: ev.changedFiles,
         hasLinkedIssue: ev.hasLinkedIssue,
+        hasNoIssueLabel: noIssueLabel,
         ciPassed: ev.ciPassed,
         hasTests: ev.hasTests,
         prBodyLength: typeof meta.prBodyLength === "number" ? meta.prBodyLength : 0,
         reviewCommentsCount: ev.reviewCommentsCount,
         reviewState: ev.reviewState,
         reviewBodyLength: ev.reviewBodyLength,
+        reviewHasStructuredFeedback: Boolean(meta.reviewHasStructuredFeedback),
         ledToChanges: ev.ledToChanges,
-        isSelfReview: Boolean(meta.isSelfReview),
+        isSelfReview,
+        priorPrReviewQuality: priorPrReview?.maxQuality ?? null,
+        priorPrReviewCount: priorPrReview?.count ?? 0,
         isConventionalCommit: ev.isConventionalCommit,
+        commitHasBody: Boolean(meta.commitHasBody),
+        commitHasLinkedIssue:
+          Boolean(meta.commitHasLinkedIssue) || hasLinkedIssueReference(ev.title),
         issueBodyLength: typeof meta.issueBodyLength === "number" ? meta.issueBodyLength : 0,
+        issueTitleLength: issueTitleLen,
+        issueHasLabels: labels.length > 0 || Boolean(meta.issueHasLabels),
         isStructuredIssue: Boolean(meta.isStructuredIssue),
+        triageBodyLength:
+          typeof meta.triageBodyLength === "number" ? meta.triageBodyLength : 0,
+        triageActionKind:
+          (meta.triageActionKind as IssueTriageActionKind | undefined) ?? "close",
         sameDayPriorCount: priorCount,
         sameDayLowValueCommitCount: priorLowValueCommits,
       },
       weights
     );
+
+    if (prReviewKey) {
+      prReviewTracker.set(prReviewKey, {
+        maxQuality: Math.max(priorPrReview?.maxQuality ?? 0, scored.qualityMultiplier),
+        count: (priorPrReview?.count ?? 0) + 1,
+      });
+    }
 
     batchUpdates.push({
       id: ev.id,
