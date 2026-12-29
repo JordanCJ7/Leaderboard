@@ -155,7 +155,7 @@ function scorePrHygieneRules(
     delta += qr.prLinkedIssue;
     rules.push({
       code: "NO_ISSUE_LABEL",
-      label: "Maintainer PR exempt from issue (no-issue label)",
+      label: "Exempt via no-issue label",
       delta: qr.prLinkedIssue,
       kind: "bonus",
     });
@@ -173,7 +173,7 @@ function scorePrHygieneRules(
     delta += qr.prNoMeaningfulLinesPenalty;
     rules.push({
       code: "NO_SOURCE_DIFF",
-      label: "No meaningful source diff (assets/lockfiles only)",
+      label: "No source diff",
       delta: qr.prNoMeaningfulLinesPenalty,
       kind: "penalty",
     });
@@ -181,7 +181,7 @@ function scorePrHygieneRules(
     delta += qr.prFocusedScopeBonus;
     rules.push({
       code: "FOCUSED_SCOPE",
-      label: "Focused, reviewable PR scope (≤800 meaningful lines)",
+      label: "Focused scope (<=800 LOC)",
       delta: qr.prFocusedScopeBonus,
       kind: "bonus",
     });
@@ -266,7 +266,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.reviewShallowPenalty;
         rules.push({
           code: "SHALLOW_REVIEW",
-          label: "Low-substance review (no inline comments / <15 chars)",
+          label: "Minimal review",
           delta: qr.reviewShallowPenalty,
           kind: "penalty",
         });
@@ -308,7 +308,7 @@ export function scoreContributionEvent(
           });
         }
       } else {
-        // Substantive review: context depth & inline volume determine Base Points (5–25 range)
+        // Substantive review: context depth & inline volume determine Base Points (5-25 range)
         if (inlineComments >= 7 || (inlineComments >= 4 && bodyLen >= 250)) {
           basePoints = bp.CODE_REVIEW_COMPREHENSIVE;
         } else if (inlineComments >= 4 || bodyLen >= 250) {
@@ -379,7 +379,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.commitEmptyDiffPenalty;
         rules.push({
           code: "NO_SOURCE_DIFF",
-          label: "Zero meaningful source diff (assets/lockfiles only)",
+          label: "No source diff",
           delta: qr.commitEmptyDiffPenalty,
           kind: "penalty",
         });
@@ -392,7 +392,7 @@ export function scoreContributionEvent(
           multiplierDelta += qr.commitOversizedPenalty;
           rules.push({
             code: "OVERSIZED_COMMIT",
-            label: "Oversized bulk commit (>1,500 meaningful lines)",
+            label: "Oversized commit (>1,500 LOC)",
             delta: qr.commitOversizedPenalty,
             kind: "penalty",
           });
@@ -403,7 +403,7 @@ export function scoreContributionEvent(
         basePoints = bp.COMMIT + bodyBonus;
       }
 
-      // Pure engineering hygiene drives Quality Multiplier (0.50x – 1.50x)
+      // Pure engineering hygiene drives Quality Multiplier (0.50x - 1.50x)
       if (input.isConventionalCommit) {
         multiplierDelta += qr.commitConventionalBonus;
         rules.push({
@@ -430,7 +430,7 @@ export function scoreContributionEvent(
           code: "CLEAN_COMMIT_SCOPE",
           label: input.commitHasLinkedIssue
             ? "Clean commit linked to tracked issue"
-            : "Focused, atomic source commit (≤500 lines)",
+            : "Focused commit (<=500 LOC)",
           delta: qr.commitCleanScopeBonus,
           kind: "bonus",
         });
@@ -444,7 +444,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.commitSpamBurstPenalty;
         rules.push({
           code: "LOW_VALUE_COMMIT_SPAM",
-          label: `Commit spam protection (> ${weights.antiGaming.dailyLowValueCommitLimit} low-diff commits/day)`,
+          label: "Low-diff commit burst",
           delta: qr.commitSpamBurstPenalty,
           kind: "penalty",
         });
@@ -456,7 +456,7 @@ export function scoreContributionEvent(
       const bodyLen = input.issueBodyLength ?? 0;
       const titleLen = input.issueTitleLength ?? 20;
 
-      // Context length determines Base Points (5–15 range)
+      // Context length determines Base Points (5-15 range)
       if (bodyLen >= 250) {
         basePoints = bp.ISSUE_OPENED_COMPREHENSIVE;
       } else if (bodyLen >= 60) {
@@ -465,12 +465,12 @@ export function scoreContributionEvent(
         basePoints = bp.ISSUE_OPENED_MINIMAL;
       }
 
-      // Engineering hygiene determines Quality Multiplier (0.50x – 1.50x)
+      // Engineering hygiene determines Quality Multiplier (0.50x - 1.50x)
       if (input.isStructuredIssue) {
         multiplierDelta += qr.issueStructuredBonus;
         rules.push({
           code: "STRUCTURED_ISSUE",
-          label: "Well-structured Markdown issue report",
+          label: "Structured Markdown",
           delta: qr.issueStructuredBonus,
           kind: "bonus",
         });
@@ -478,7 +478,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.issueMinimalPenalty;
         rules.push({
           code: "MINIMAL_ISSUE",
-          label: "Empty or ultra-short issue description (<20 chars)",
+          label: "Minimal description (<20 chars)",
           delta: qr.issueMinimalPenalty,
           kind: "penalty",
         });
@@ -488,7 +488,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.issueLabeledBonus;
         rules.push({
           code: "LABELED_ISSUE",
-          label: "Properly categorized with labels",
+          label: "Labeled issue",
           delta: qr.issueLabeledBonus,
           kind: "bonus",
         });
@@ -498,7 +498,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.issueActionableTitleBonus;
         rules.push({
           code: "ACTIONABLE_TITLE",
-          label: "Clear, actionable issue title",
+          label: "Clear issue title",
           delta: qr.issueActionableTitleBonus,
           kind: "bonus",
         });
@@ -506,7 +506,7 @@ export function scoreContributionEvent(
         multiplierDelta += qr.issueVagueTitlePenalty;
         rules.push({
           code: "VAGUE_ISSUE_TITLE",
-          label: "Vague unlabeled issue title (<10 chars)",
+          label: "Vague unlabeled title",
           delta: qr.issueVagueTitlePenalty,
           kind: "penalty",
         });
@@ -516,7 +516,7 @@ export function scoreContributionEvent(
 
     case "ISSUE_TRIAGED": {
       // Option B: Points-only for maintainer triage & issue comments
-      // Always awards fair points (5–15) while excluded from Issue Quality and Overall Quality averages
+      // Always awards fair points (5-15) while excluded from Issue Quality and Overall Quality averages
       const triageLen = input.triageBodyLength ?? 0;
 
       if (input.triageActionKind === "comment") {
@@ -528,7 +528,7 @@ export function scoreContributionEvent(
               : bp.ISSUE_COMMENT;
         rules.push({
           code: "ISSUE_COMMENT",
-          label: "Issue discussion & diagnostic comment (points-only)",
+          label: "Issue comment (points only)",
           delta: 0,
           kind: "neutral",
         });
@@ -540,17 +540,17 @@ export function scoreContributionEvent(
               ? bp.ISSUE_TRIAGED_DETAILED
               : bp.ISSUE_TRIAGED;
         const actionLabels: Record<IssueTriageActionKind, string> = {
-          close: "Maintainer issue closure & triage (points-only)",
-          pr_close: "Maintainer issue closed via PR merge (points-only)",
-          label: "Maintainer issue labeling & triage (points-only)",
-          assign: "Maintainer issue assignment & triage (points-only)",
-          comment: "Issue discussion & diagnostic comment (points-only)",
+          close: "Issue closed (points only)",
+          pr_close: "Closed via PR merge (points only)",
+          label: "Issue labeled (points only)",
+          assign: "Issue assigned (points only)",
+          comment: "Issue comment (points only)",
         };
         rules.push({
           code: "ISSUE_MAINTENANCE",
           label:
             actionLabels[input.triageActionKind ?? "close"] ??
-            "Repository issue triage & closure (points-only)",
+            "Issue triage (points only)",
           delta: 0,
           kind: "neutral",
         });
@@ -562,7 +562,7 @@ export function scoreContributionEvent(
   if (rules.length === 0) {
     rules.push({
       code: "BASELINE_QUALITY",
-      label: "Standard engineering hygiene",
+      label: "Baseline quality",
       delta: 0,
       kind: "neutral",
     });

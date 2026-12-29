@@ -86,7 +86,7 @@ describe("Phase A: Depth-Gated Multi-Repo Contribution Multiplier", () => {
     expect(res.multiplier).toBe(1.15);
     expect(res.finalScore).toBe(276);
     expect(res.nextTier).toEqual({
-      label: "Org Pillar (6–7)",
+      label: "Org Pillar (6-7)",
       multiplier: 1.25,
       minCredits: 6,
       creditsNeeded: 1.25,
