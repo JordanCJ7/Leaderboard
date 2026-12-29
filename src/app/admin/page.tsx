@@ -66,7 +66,7 @@ export default async function AdminPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-          Admin &amp; Scoring Governance
+          Admin Settings
         </h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
           Signed in as Owner <strong>@{session.login}</strong>. Manage repo

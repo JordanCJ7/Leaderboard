@@ -219,7 +219,7 @@ export function AdminDashboardClient({
       }
 
       setStatusMsg(
-        `Synced ${scopeLabel} (${label}) — ${json.eventsProcessed} new/updated events across ${json.reposProcessed} ${json.reposProcessed === 1 ? "repo" : "repos"}.`
+        `Synced ${scopeLabel} (${label}): ${json.eventsProcessed} new/updated events across ${json.reposProcessed} ${json.reposProcessed === 1 ? "repo" : "repos"}.`
       );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "Sync failed");
@@ -402,7 +402,7 @@ export function AdminDashboardClient({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                Depth-Gated Multi-Repo Multiplier (Breadth + Depth)
+                Multi-Repo Multiplier
               </h3>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                 Applied automatically at aggregation time (no historical event recalculation required).
@@ -496,7 +496,7 @@ export function AdminDashboardClient({
 
             <label className="block space-y-1 text-xs">
               <span className="font-medium text-[var(--text-secondary)]">
-                Max Top Repo Share (0.1–1.0)
+                Max Top Repo Share (0.1-1.0)
               </span>
               <input
                 type="number"
@@ -647,7 +647,7 @@ export function AdminDashboardClient({
                     {repo.isPrivate ? "Private" : "Public"}
                   </td>
                   <td>
-                    <TierBadge tier={repo.tier} />
+                    <TierBadge tier={repo.tier} showWeight />
                   </td>
                   <td>
                     <select
@@ -710,7 +710,7 @@ export function AdminDashboardClient({
                     [{log.status}]
                   </span>{" "}
                   <span className="text-[var(--text-secondary)]">
-                    {log.source} — {sanitizeLogMessage(log.message)}
+                    {log.source}: {sanitizeLogMessage(log.message)}
                   </span>
                 </div>
                 <div className="tabular-nums text-[var(--text-muted)]">

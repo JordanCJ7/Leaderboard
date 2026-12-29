@@ -137,11 +137,8 @@ export default async function ContributorDetailPage({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Quality of Work by Factor
+              Quality by Factor
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Separate deterministic quality averages for pull requests, code reviews, commits, and issues
-            </p>
           </div>
           <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
             <span>Overall:</span>
@@ -206,7 +203,7 @@ export default async function ContributorDetailPage({
                 aria-hidden="true"
               />
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Cross-Repo Depth &amp; Breadth Bonus
+                Multi-Repo Multiplier
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
@@ -335,7 +332,7 @@ export default async function ContributorDetailPage({
                       {repo.repositoryName}
                     </td>
                     <td>
-                      <TierBadge tier={repo.tier} />
+                      <TierBadge tier={repo.tier} showWeight />
                     </td>
                     <td className="tabular-nums">
                       <div className="font-semibold text-[var(--text-primary)]">

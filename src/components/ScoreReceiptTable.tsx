@@ -13,10 +13,10 @@ export function ScoreReceiptTable({
       <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-end">
         <div>
           <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-            Transparent Score Receipt
+            Score Breakdown
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
-            Every point is auditable via{" "}
+            Formula:{" "}
             <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
               Base × Quality × Repo Tier × Anti-Gaming
             </code>
@@ -35,13 +35,13 @@ export function ScoreReceiptTable({
       >
         <table className="data-table">
           <caption id="score-receipt-caption" className="sr-only">
-            Itemized contribution score receipt with deterministic quality rule breakdown
+            Itemized contribution score breakdown with applied quality rules
           </caption>
           <thead>
             <tr>
               <th>Activity</th>
               <th>Repository</th>
-              <th>Quality Heuristics Applied</th>
+              <th>Rules Applied</th>
               <th>Formula</th>
               <th>Score</th>
             </tr>
@@ -94,7 +94,7 @@ export function ScoreReceiptTable({
                       <div className="text-xs font-semibold text-[var(--text-primary)]">
                         {ev.repositoryName}
                       </div>
-                      <TierBadge tier={ev.repositoryTier} />
+                      <TierBadge tier={ev.repositoryTier} showWeight />
                     </div>
                   </td>
 

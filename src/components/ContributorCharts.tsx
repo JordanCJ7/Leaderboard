@@ -24,11 +24,8 @@ export function ContributorCharts({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <div className="surface-card p-5">
         <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-          Engineering Competency Radar
+          Contribution Profile
         </h2>
-        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-          Balanced profile across delivery, code review, triage, and quality
-        </p>
         <div className="mt-4 h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <RadarChart data={radarData}>
@@ -60,11 +57,8 @@ export function ContributorCharts({
 
       <div className="surface-card p-5">
         <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-          Impact by Repository
+          Score by Repository
         </h2>
-        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-          Points earned across SLIIT SESC repositories
-        </p>
         <div className="mt-4 h-64 w-full">
           {repoDistribution.length === 0 ? (
             <div className="flex h-full items-center justify-center text-xs text-[var(--text-secondary)]">
