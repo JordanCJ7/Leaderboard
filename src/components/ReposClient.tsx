@@ -14,6 +14,7 @@ import {
 import type { RepoHealth } from "@/lib/queries/analytics";
 import { cn, formatRelativeTime, formatScore } from "@/lib/utils";
 import { HealthBadge, QualityBadge, TierBadge } from "./Badges";
+import { ReposCharts } from "./ReposCharts";
 
 export interface RepoCardItem {
   id: string;
@@ -67,21 +68,22 @@ export function ReposClient({
 
   return (
     <div className="space-y-5">
+      <ReposCharts repositories={repositories} />
+
       {hiddenPrivateCount > 0 && (
         <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs sm:flex-row sm:items-center">
           <div className="flex items-center gap-2 text-[var(--text-primary)]">
             <Lock className="h-4 w-4 shrink-0 text-[var(--accent-amber)]" aria-hidden="true" />
             <span>
-              <strong>{hiddenPrivateCount} private repositories</strong> are
-              included in member scores and org totals, but hidden from public
-              listings.
+              <strong>{hiddenPrivateCount} private repositories</strong> hidden.
+              Sign in with an SESC account to view.
             </span>
           </div>
           <a
             href="/api/auth/login"
             className="shrink-0 font-semibold text-[var(--accent-primary)] hover:underline"
           >
-            Sign in with GitHub (SESC Members) →
+            Sign in with GitHub →
           </a>
         </div>
       )}
@@ -95,10 +97,10 @@ export function ReposClient({
             className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
           >
             <option value="ALL">All Tiers</option>
-            <option value="PRODUCTION">Production (1.5x)</option>
-            <option value="COMMUNITY">Community (1.0x)</option>
-            <option value="ACADEMIC">Academic (0.5x)</option>
-            <option value="EXCLUDED">Excluded (0x)</option>
+            <option value="PRODUCTION">Production</option>
+            <option value="COMMUNITY">Community</option>
+            <option value="ACADEMIC">Academic</option>
+            <option value="EXCLUDED">Excluded</option>
           </select>
 
           <select
@@ -176,9 +178,7 @@ export function ReposClient({
 
               <div className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-secondary)]">
-                    Total Repo Impact
-                  </span>
+                  <span className="text-[var(--text-secondary)]">Score</span>
                   <div className="flex items-center gap-2">
                     <QualityBadge multiplier={repo.avgQualityMultiplier} />
                     <span className="font-bold tabular-nums text-[var(--text-primary)]">

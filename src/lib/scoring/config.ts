@@ -176,8 +176,8 @@ export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
     balancedSpreadCapMultiplier: 1.05,
     tiers: [
       { minCredits: 3, multiplier: 1.05, label: "Cross-Repo Active (3+)" },
-      { minCredits: 4, multiplier: 1.15, label: "Multi-Repo Core (4–5)" },
-      { minCredits: 6, multiplier: 1.25, label: "Org Pillar (6–7)" },
+      { minCredits: 4, multiplier: 1.15, label: "Multi-Repo Core (4-5)" },
+      { minCredits: 6, multiplier: 1.25, label: "Org Pillar (6-7)" },
       { minCredits: 8, multiplier: 1.35, label: "Org Architect (8+)" },
     ],
   },

@@ -4,9 +4,9 @@ import { Navbar } from "@/components/Navbar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SLIIT SESC Leaderboard & Org Monitor",
+  title: "SLIIT SESC Leaderboard",
   description:
-    "Transparent engineering contribution leaderboard, deterministic work-quality scoring, and GitHub organization monitor for SLIIT SESC (sliitsesc).",
+    "Engineering contribution leaderboard and GitHub organization monitor for SLIIT SESC (sliitsesc).",
 };
 
 export default async function RootLayout({
@@ -43,10 +43,10 @@ export default async function RootLayout({
               >
                 @sliitsesc
               </a>
-              ) — Transparent Deterministic Quality Scoring v1
+              )
             </p>
             <p>
-              Private repo scores included; details masked for non-members.
+              Private repo scores included; details hidden for non-members.
             </p>
           </div>
         </footer>

@@ -11,8 +11,8 @@ export interface MaskableEvent {
 }
 
 const PRIVATE_EVENT_LABELS: Record<EventType, string> = {
-  PR_MERGED: "Private Pull Request (Merged)",
-  PR_OPENED: "Private Pull Request (Opened)",
+  PR_MERGED: "Private PR (Merged)",
+  PR_OPENED: "Private PR (Opened)",
   CODE_REVIEW: "Private Code Review",
   COMMIT: "Private Commit",
   ISSUE_OPENED: "Private Issue Opened",
@@ -29,9 +29,9 @@ export function maskEventForViewer<T extends MaskableEvent>(
 
   return {
     ...event,
-    title: PRIVATE_EVENT_LABELS[event.type] ?? "Private Repository Contribution",
+    title: PRIVATE_EVENT_LABELS[event.type] ?? "Private Contribution",
     url: null,
-    repositoryName: "Private Repository (SESC Internal)",
+    repositoryName: "Private Repository",
     ...(event.repositoryFullName !== undefined
       ? { repositoryFullName: "sliitsesc/private-repo" }
       : {}),

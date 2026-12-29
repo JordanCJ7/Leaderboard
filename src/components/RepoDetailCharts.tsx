@@ -18,11 +18,8 @@ export function RepoDetailCharts({
   return (
     <div className="surface-card p-5">
       <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-        Repository Activity &amp; Score Velocity
+        Score Over Time
       </h2>
-      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-        Daily weighted contribution points earned in this repository
-      </p>
       <div className="mt-4 h-64 w-full">
         {timeline.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-[var(--text-secondary)]">
@@ -49,7 +46,7 @@ export function RepoDetailCharts({
               <Area
                 type="monotone"
                 dataKey="score"
-                name="Impact Score"
+                name="Score"
                 stroke="#38bdf8"
                 fill="#38bdf8"
                 fillOpacity={0.28}

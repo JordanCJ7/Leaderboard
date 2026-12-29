@@ -1,43 +1,84 @@
-import { CheckCircle2, Layers, ShieldAlert, Sparkles } from "lucide-react";
+import { Layers, ShieldAlert, Sparkles } from "lucide-react";
 import { getActiveScoringWeights } from "@/lib/scoring/recalculate";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoringFormulaPage() {
   const weights = await getActiveScoringWeights();
+  const qr = weights.qualityRules;
+
+  const qualityGroups = [
+    {
+      title: "Pull Requests",
+      rules: [
+        { delta: `+${qr.prCiPassed.toFixed(2)}`, label: "CI checks passed", positive: true },
+        { delta: qr.prCiFailed.toFixed(2), label: "CI checks failed", positive: false },
+        { delta: `+${qr.prHasTests.toFixed(2)}`, label: "Includes unit/integration tests", positive: true },
+        { delta: `+${qr.prLinkedIssue.toFixed(2)}`, label: "Links tracked issue or no-issue label", positive: true },
+        { delta: `+${qr.prFocusedScopeBonus.toFixed(2)}`, label: "Focused scope (1-800 LOC)", positive: true },
+        { delta: qr.prOversizedPenalty.toFixed(2), label: "Oversized PR (>1,500 LOC)", positive: false },
+        { delta: qr.prNoMeaningfulLinesPenalty.toFixed(2), label: "Noise-only PR (lockfiles/assets only)", positive: false },
+      ],
+    },
+    {
+      title: "Code Reviews",
+      rules: [
+        { delta: `+${qr.reviewInlineCommentsBonus.toFixed(2)}`, label: "2+ inline code comments", positive: true },
+        { delta: `+${qr.reviewLedToChangesBonus.toFixed(2)}`, label: "Requested changes", positive: true },
+        { delta: `+${qr.reviewConstructiveBonus.toFixed(2)}`, label: "Constructive feedback or follow-up approval", positive: true },
+        { delta: qr.reviewShallowPenalty.toFixed(2), label: "Standalone minimal approval (<15 chars)", positive: false },
+      ],
+    },
+    {
+      title: "Commits",
+      rules: [
+        { delta: `+${qr.commitConventionalBonus.toFixed(2)}`, label: "Conventional Commit prefix (feat:, fix:)", positive: true },
+        { delta: `+${qr.commitHasTestsBonus.toFixed(2)}`, label: "Includes test changes", positive: true },
+        { delta: `+${qr.commitCleanScopeBonus.toFixed(2)}`, label: "Focused scope (1-500 LOC) or linked issue", positive: true },
+        { delta: qr.commitOversizedPenalty.toFixed(2), label: "Oversized commit (>1,500 LOC)", positive: false },
+        { delta: qr.commitEmptyDiffPenalty.toFixed(2), label: "No meaningful source diff", positive: false },
+        { delta: qr.commitSpamBurstPenalty.toFixed(2), label: `Low-diff burst (>${weights.antiGaming.dailyLowValueCommitLimit}/day)`, positive: false },
+      ],
+    },
+    {
+      title: "Issues",
+      rules: [
+        { delta: `+${qr.issueStructuredBonus.toFixed(2)}`, label: "Structured Markdown description", positive: true },
+        { delta: `+${qr.issueLabeledBonus.toFixed(2)}`, label: "Categorized with labels", positive: true },
+        { delta: `+${qr.issueActionableTitleBonus.toFixed(2)}`, label: "Clear title (15+ chars)", positive: true },
+        { delta: qr.issueMinimalPenalty.toFixed(2), label: "Minimal description (<20 chars)", positive: false },
+        { delta: qr.issueVagueTitlePenalty.toFixed(2), label: "Vague unlabeled title (<10 chars)", positive: false },
+      ],
+    },
+  ];
 
   return (
     <div className="space-y-8">
       <div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-[var(--accent-emerald)] ring-1 ring-emerald-500/30">
-          100% Auditable Layer 1 Deterministic Engine
-        </span>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-          SLIIT SESC Scoring &amp; Quality Formula
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+          Scoring Formula
         </h1>
         <p className="mt-1 max-w-3xl text-sm text-[var(--text-secondary)]">
-          Every point on the leaderboard is calculated transparently from
-          objective engineering signals—rewarding shipped PRs, thoughtful code
-          reviews, structured issue management, and clean commits while blocking
-          gaming.
+          Contribution points are calculated from merged PRs, code reviews,
+          commits, and issues, weighted by repository tier and quality rules.
         </p>
       </div>
 
-      {/* Master Formula */}
+      {/* Formula */}
       <div className="surface-card p-6">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-          Master Score Formula
+          Formula
         </h2>
         <div className="surface-elevated mt-3 space-y-2 overflow-x-auto px-5 py-4 font-mono text-sm font-semibold">
           <div className="text-[var(--accent-primary)]">
             Event Score = Base Points × Quality Multiplier (
-            {weights.qualityRules.minMultiplier}x –{" "}
-            {weights.qualityRules.maxMultiplier}x) × Repo Tier Weight ×
-            Anti-Gaming Factor
+            {qr.minMultiplier.toFixed(2)}x - {qr.maxMultiplier.toFixed(2)}x) ×
+            Repo Tier Weight × Anti-Gaming Factor
           </div>
           <div className="text-[var(--accent-secondary)]">
-            Contributor Score = (Σ Event Scores) × Multi-Repo Depth Multiplier (
-            1.00x –{" "}
+            Contributor Score = (Σ Event Scores) × Multi-Repo Multiplier (1.00x
+            -{" "}
             {Math.max(...weights.multiRepo.tiers.map((t) => t.multiplier)).toFixed(2)}
             x)
           </div>
@@ -48,7 +89,7 @@ export default async function ScoringFormulaPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="surface-card p-6">
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
-            1. Base Points by Activity
+            1. Base Points
           </h2>
           <div className="mt-4 space-y-3 text-sm">
             {[
@@ -58,23 +99,23 @@ export default async function ScoringFormulaPage() {
               },
               {
                 name: "Pull Request Opened",
-                pts: `${weights.basePoints.PR_OPENED} + body context (+1/+2) (superseded upon merge)`,
+                pts: `${weights.basePoints.PR_OPENED} + body context (+1/+2) (replaced on merge)`,
               },
               {
-                name: "Code Review (5–25 pts)",
-                pts: `${weights.basePoints.CODE_REVIEW_SHALLOW} (follow-up / minimal) · ${weights.basePoints.CODE_REVIEW_SUBSTANTIVE} · ${weights.basePoints.CODE_REVIEW_DETAILED} · ${weights.basePoints.CODE_REVIEW_DEEP} · ${weights.basePoints.CODE_REVIEW_COMPREHENSIVE} pts (self-review: 0)`,
+                name: "Code Review (5-25 pts)",
+                pts: `${weights.basePoints.CODE_REVIEW_SHALLOW} (minimal/follow-up) · ${weights.basePoints.CODE_REVIEW_SUBSTANTIVE} · ${weights.basePoints.CODE_REVIEW_DETAILED} · ${weights.basePoints.CODE_REVIEW_DEEP} · ${weights.basePoints.CODE_REVIEW_COMPREHENSIVE} pts (self-review: 0)`,
               },
               {
-                name: "Standalone Default-Branch Commit",
-                pts: `${weights.basePoints.COMMIT_TRIVIAL} (<${weights.antiGaming.lowValueCommitMaxLines} LOC) · ${weights.basePoints.COMMIT} (10–39) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_SUBSTANTIVE_BONUS} (40–149) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_MAJOR_BONUS} (150+) (+${weights.basePoints.COMMIT_BODY_BONUS} w/ body)`,
+                name: "Default-Branch Commit",
+                pts: `${weights.basePoints.COMMIT_TRIVIAL} (<${weights.antiGaming.lowValueCommitMaxLines} LOC) · ${weights.basePoints.COMMIT} (10-39) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_SUBSTANTIVE_BONUS} (40-149) · ${weights.basePoints.COMMIT + weights.basePoints.COMMIT_MAJOR_BONUS} (150+) (+${weights.basePoints.COMMIT_BODY_BONUS} w/ body)`,
               },
               {
-                name: "Issue Opened (5–15 pts)",
-                pts: `${weights.basePoints.ISSUE_OPENED_MINIMAL} (<60 chars) · ${weights.basePoints.ISSUE_OPENED_DETAILED} (60–249) · ${weights.basePoints.ISSUE_OPENED_COMPREHENSIVE} (≥250 chars)`,
+                name: "Issue Opened (5-15 pts)",
+                pts: `${weights.basePoints.ISSUE_OPENED_MINIMAL} (<60 chars) · ${weights.basePoints.ISSUE_OPENED_DETAILED} (60-249) · ${weights.basePoints.ISSUE_OPENED_COMPREHENSIVE} (>=250 chars)`,
               },
               {
-                name: "Maintainer Issue Triage & Comments (5–15 pts)",
-                pts: `${weights.basePoints.ISSUE_TRIAGED}–${weights.basePoints.ISSUE_TRIAGED_COMPREHENSIVE} pts (points-only — never lowers quality)`,
+                name: "Issue Triage & Comments (5-15 pts)",
+                pts: `${weights.basePoints.ISSUE_TRIAGED}-${weights.basePoints.ISSUE_TRIAGED_COMPREHENSIVE} pts (points only, excluded from quality average)`,
               },
             ].map((row) => (
               <div
@@ -97,30 +138,33 @@ export default async function ScoringFormulaPage() {
             2. Repository Tier Weights
           </h2>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Production community software carries higher weight than academic
-            notes or starter templates.
+            Production software carries higher weight than academic notes or
+            starter templates.
           </p>
           <div className="mt-4 space-y-3 text-sm">
             {[
               {
-                tier: "Production Flagship Apps",
+                tier: "Production",
                 weight: `${weights.repoTiers.PRODUCTION}x`,
-                examples: "events-portal, rheumaconnect-fe, rheumaconnect-be, qr-attendance-scanner",
+                examples:
+                  "events-portal, rheumaconnect-fe, rheumaconnect-be, qr-attendance-scanner",
               },
               {
-                tier: "Community Tools & Web",
+                tier: "Community",
                 weight: `${weights.repoTiers.COMMUNITY}x`,
                 examples: "links, sesc-blog, agm, sliit-xtreme-hackathon",
               },
               {
-                tier: "Academic & Resource Repos",
+                tier: "Academic",
                 weight: `${weights.repoTiers.ACADEMIC}x`,
-                examples: "Year3-Sem2, Year2-Sem2, design-patterns-collection",
+                examples:
+                  "Year3-Sem2, Year2-Sem2, design-patterns-collection",
               },
               {
-                tier: "Excluded / Workshop Starters",
+                tier: "Excluded",
                 weight: `${weights.repoTiers.EXCLUDED}x`,
-                examples: "git-session-git-101-github-starter-course, archived repos",
+                examples:
+                  "git-session-git-101-github-starter-course, archived repos",
               },
             ].map((row) => (
               <div
@@ -144,104 +188,106 @@ export default async function ScoringFormulaPage() {
         </div>
       </div>
 
-      {/* Deterministic Quality Heuristics + Anti-Gaming */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="surface-card p-6">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[var(--accent-emerald)]" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              3. Work Quality Multiplier Rules
-            </h2>
-          </div>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Context length drives Base Points only. Quality Multiplier measures
-            engineering hygiene symmetrically across all 4 factors within{" "}
-            {weights.qualityRules.minMultiplier.toFixed(2)}x–
-            {weights.qualityRules.maxMultiplier.toFixed(2)}x:
-          </p>
-          <ul className="mt-4 space-y-2 text-xs text-[var(--text-primary)]">
-            {[
-              `+${weights.qualityRules.prCiPassed.toFixed(2)} / ${weights.qualityRules.prCiFailed.toFixed(2)} — PR CI checks passed / failed`,
-              `+${weights.qualityRules.prHasTests.toFixed(2)} — PR includes unit/integration test files`,
-              `+${weights.qualityRules.prLinkedIssue.toFixed(2)} — PR links tracked issue (Closes #123, Dev panel, or no-issue label)`,
-              `+${weights.qualityRules.prFocusedScopeBonus.toFixed(2)} — Focused PR scope (1–800 meaningful LOC); ${weights.qualityRules.prOversizedPenalty.toFixed(2)} if >1,500 LOC`,
-              `${weights.qualityRules.prNoMeaningfulLinesPenalty.toFixed(2)} — Noise-only PR (lockfiles/assets only)`,
-              `+${weights.qualityRules.reviewInlineCommentsBonus.toFixed(2)} — Review with ≥2 inline code comments`,
-              `+${weights.qualityRules.reviewLedToChangesBonus.toFixed(2)} — Review requested changes`,
-              `+${weights.qualityRules.reviewConstructiveBonus.toFixed(2)} — Constructive review or completed follow-up approval loop (monotonic floor per PR)`,
-              `+${weights.qualityRules.commitConventionalBonus.toFixed(2)} — Conventional Commit prefix (feat:, fix:, refactor:)`,
-              `+${weights.qualityRules.commitHasTestsBonus.toFixed(2)} — Commit includes unit/integration test changes`,
-              `+${weights.qualityRules.commitCleanScopeBonus.toFixed(2)} — Atomic commit scope (1–500 LOC) or links issue (small surgical fixes are not penalized)`,
-              `${weights.qualityRules.commitSpamBurstPenalty.toFixed(2)} — Commit spam burst (> ${weights.antiGaming.dailyLowValueCommitLimit} low-diff commits/day)`,
-              `+${weights.qualityRules.issueStructuredBonus.toFixed(2)} / +${weights.qualityRules.issueLabeledBonus.toFixed(2)} / +${weights.qualityRules.issueActionableTitleBonus.toFixed(2)} — Structured Markdown / labeled / actionable issue title`,
-              `${weights.qualityRules.issueMinimalPenalty.toFixed(2)} / ${weights.qualityRules.issueVagueTitlePenalty.toFixed(2)} — Empty issue (<20 chars) / vague unlabeled title (<10 chars)`,
-            ].map((rule) => (
-              <li key={rule} className="flex items-start gap-2">
-                <CheckCircle2
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-emerald)]"
-                  aria-hidden="true"
-                />
-                <span>{rule}</span>
-              </li>
-            ))}
-          </ul>
+      {/* Quality Multiplier Rules */}
+      <div className="surface-card p-6">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-[var(--accent-emerald)]" aria-hidden="true" />
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            3. Quality Multiplier Rules
+          </h2>
         </div>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Context length affects Base Points only. Quality Multiplier starts at
+          1.00x and is clamped between {qr.minMultiplier.toFixed(2)}x and{" "}
+          {qr.maxMultiplier.toFixed(2)}x. Follow-up reviews on the same PR never
+          lower your prior review quality for that PR.
+        </p>
 
-        <div className="surface-card p-6">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-[var(--accent-amber)]" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              4. Anti-Gaming &amp; Privacy Guarantees
-            </h2>
-          </div>
-          <ul className="mt-4 space-y-3 text-xs text-[var(--text-secondary)]">
-            <li>
-              <strong className="text-[var(--text-primary)]">
-                Noise File Stripping:
-              </strong>{" "}
-              <code className="rounded bg-[var(--bg-elevated)] px-1">
-                package-lock.json
-              </code>
-              , <code className="rounded bg-[var(--bg-elevated)] px-1">dist/</code>
-              , images, and minified bundles never inflate PR size scores.
-            </li>
-            <li>
-              <strong className="text-[var(--text-primary)]">
-                No Double Counting:
-              </strong>{" "}
-              Commits squashed/merged into a PR are deduplicated against default
-              branch commit logs; merge commits and bot accounts (Dependabot,
-              Renovate, GitHub Actions) are excluded.
-            </li>
-            <li>
-              <strong className="text-[var(--text-primary)]">
-                Daily Diminishing Returns &amp; Micro-Commit Spam Shield:
-              </strong>{" "}
-              After {weights.antiGaming.dailyCommitFullCreditLimit} commits or{" "}
-              {weights.antiGaming.dailyIssueCommentFullCreditLimit} issue actions
-              in a single UTC day, additional events decay by{" "}
-              {weights.antiGaming.diminishingStepFactor}x per step (floor{" "}
-              {weights.antiGaming.minAntiGamingFactor}x). Low-diff micro commits
-              (&lt;{weights.antiGaming.lowValueCommitMaxLines} meaningful lines)
-              face a stricter cap of{" "}
-              {weights.antiGaming.dailyLowValueCommitLimit}/day before decaying by{" "}
-              {weights.antiGaming.lowValueCommitDecayFactor}x per step (floor{" "}
-              {weights.antiGaming.minLowValueCommitFactor}x) plus a{" "}
-              {weights.qualityRules.commitSpamBurstPenalty.toFixed(2)} quality
-              penalty.
-            </li>
-            <li>
-              <strong className="text-[var(--text-primary)]">
-                Private Repo Transparency + Privacy:
-              </strong>{" "}
-              Private SESC repo work counts fully toward member scores and org
-              totals, while repo names, titles, and links stay masked for
-              unauthenticated visitors.
-            </li>
-          </ul>
+        <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-2">
+          {qualityGroups.map((group) => (
+            <div key={group.title} className="surface-elevated p-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                {group.title}
+              </h3>
+              <ul className="mt-3 space-y-2 text-xs">
+                {group.rules.map((rule) => (
+                  <li
+                    key={`${group.title}-${rule.label}`}
+                    className="flex items-center gap-2.5"
+                  >
+                    <span
+                      className={cn(
+                        "w-12 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums",
+                        rule.positive
+                          ? "bg-emerald-500/15 text-[var(--accent-emerald)]"
+                          : "bg-rose-500/15 text-[var(--accent-rose)]"
+                      )}
+                    >
+                      {rule.delta}
+                    </span>
+                    <span className="text-[var(--text-primary)]">
+                      {rule.label}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       </div>
-      {/* Section 5: Depth-Gated Multi-Repo Contribution Multiplier */}
+
+      {/* Anti-Gaming & Privacy */}
+      <div className="surface-card p-6">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-[var(--accent-amber)]" aria-hidden="true" />
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            4. Anti-Gaming &amp; Privacy
+          </h2>
+        </div>
+        <ul className="mt-4 grid grid-cols-1 gap-4 text-xs text-[var(--text-secondary)] md:grid-cols-2">
+          <li>
+            <strong className="text-[var(--text-primary)]">
+              Noise File Stripping:
+            </strong>{" "}
+            <code className="rounded bg-[var(--bg-elevated)] px-1">
+              package-lock.json
+            </code>
+            , <code className="rounded bg-[var(--bg-elevated)] px-1">dist/</code>
+            , images, and minified bundles are excluded from LOC scoring.
+          </li>
+          <li>
+            <strong className="text-[var(--text-primary)]">
+              No Double Counting:
+            </strong>{" "}
+            Commits merged in a PR are deduplicated against default-branch logs;
+            merge commits and bots (Dependabot, Renovate, GitHub Actions) are
+            excluded.
+          </li>
+          <li>
+            <strong className="text-[var(--text-primary)]">
+              Daily Diminishing Returns:
+            </strong>{" "}
+            After {weights.antiGaming.dailyCommitFullCreditLimit} commits or{" "}
+            {weights.antiGaming.dailyIssueCommentFullCreditLimit} issue actions
+            per UTC day, extra events decay by{" "}
+            {weights.antiGaming.diminishingStepFactor}x per step (floor{" "}
+            {weights.antiGaming.minAntiGamingFactor}x). Low-diff commits (&lt;
+            {weights.antiGaming.lowValueCommitMaxLines} LOC) cap at{" "}
+            {weights.antiGaming.dailyLowValueCommitLimit}/day before decaying by{" "}
+            {weights.antiGaming.lowValueCommitDecayFactor}x (floor{" "}
+            {weights.antiGaming.minLowValueCommitFactor}x).
+          </li>
+          <li>
+            <strong className="text-[var(--text-primary)]">
+              Private Repositories:
+            </strong>{" "}
+            Work in private SESC repos counts toward scores and org totals; repo
+            names, titles, and links stay hidden for non-members.
+          </li>
+        </ul>
+      </div>
+
+      {/* Multi-Repo Multiplier */}
       <div className="surface-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -250,7 +296,7 @@ export default async function ScoringFormulaPage() {
               aria-hidden="true"
             />
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              5. Depth-Gated Multi-Repo Contribution Multiplier (Breadth + Depth)
+              5. Multi-Repo Multiplier
             </h2>
           </div>
           <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-secondary)] ring-1 ring-indigo-500/30">
@@ -258,50 +304,45 @@ export default async function ScoringFormulaPage() {
           </span>
         </div>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Contributors who deliver meaningful depth across multiple SLIIT SESC
-          repositories earn a progressive multiplier over single-repo work, while
-          drive-by 1-line touches are blocked by a per-repo depth gate and a
-          concentration guard.
+          Contributors with sustained work across multiple repositories earn a
+          multiplier once each repo clears the depth gate.
         </p>
 
         <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-3 text-xs text-[var(--text-secondary)]">
             <div className="surface-elevated p-3.5">
               <div className="font-semibold text-[var(--text-primary)]">
-                Qualifying Repo Depth Gate (any 1 required per repo)
+                Depth Gate (any 1 required per repo)
               </div>
               <ul className="mt-2 space-y-1">
                 <li>
-                  • ≥{" "}
+                  • &gt;={" "}
                   <strong className="text-[var(--text-primary)]">
                     {weights.multiRepo.minScorePerRepo} raw points
-                  </strong>{" "}
-                  in that repository, OR
+                  </strong>
                 </li>
                 <li>
-                  • ≥{" "}
+                  • &gt;={" "}
                   <strong className="text-[var(--text-primary)]">
                     {weights.multiRepo.minMergedPrsPerRepo} merged PRs
-                  </strong>{" "}
-                  in that repository, OR
+                  </strong>
                 </li>
                 <li>
-                  • ≥{" "}
+                  • &gt;={" "}
                   <strong className="text-[var(--text-primary)]">
                     {weights.multiRepo.minSubstantiveReviewsPerRepo} substantive
-                    code reviews
-                  </strong>{" "}
-                  (shallow LGTMs &amp; self-reviews excluded)
+                    reviews
+                  </strong>
                 </li>
               </ul>
             </div>
 
             <div className="surface-elevated p-3.5">
               <div className="font-semibold text-[var(--text-primary)]">
-                Tier-Weighted Repo Credits &amp; Spread Guard
+                Repo Credits &amp; Concentration Cap
               </div>
               <p className="mt-1.5">
-                Each qualified repo awards{" "}
+                Qualified repos award{" "}
                 <strong className="text-[var(--text-primary)]">
                   {weights.multiRepo.tierCredits.PRODUCTION} credits
                 </strong>{" "}
@@ -313,31 +354,31 @@ export default async function ScoringFormulaPage() {
                 <strong className="text-[var(--text-primary)]">
                   {weights.multiRepo.tierCredits.ACADEMIC} credits
                 </strong>{" "}
-                (Academic). If a single repository exceeds{" "}
+                (Academic). If one repo holds more than{" "}
                 <strong className="text-[var(--text-primary)]">
                   {Math.round(
                     weights.multiRepo.maxSingleRepoShareForHighBonus * 100
                   )}
                   %
                 </strong>{" "}
-                of total raw score, the bonus is capped at{" "}
+                of raw score, the bonus caps at{" "}
                 <strong className="text-[var(--text-primary)]">
                   {weights.multiRepo.balancedSpreadCapMultiplier.toFixed(2)}x
-                </strong>{" "}
-                to ensure genuine cross-org impact.
+                </strong>
+                .
               </p>
             </div>
           </div>
 
           <div className="space-y-2.5 text-sm">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              <span>Qualified Repo Credits Tier</span>
+              <span>Tier</span>
               <span>Multiplier</span>
             </div>
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs">
               <span className="text-[var(--text-secondary)]">
-                &lt; {weights.multiRepo.tiers[0]?.minCredits ?? 3} credits
-                (Single / Focused)
+                Single / Focused (&lt;{" "}
+                {weights.multiRepo.tiers[0]?.minCredits ?? 3} credits)
               </span>
               <span className="font-mono font-semibold text-[var(--text-secondary)]">
                 1.00x
@@ -349,7 +390,7 @@ export default async function ScoringFormulaPage() {
                 className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 text-xs"
               >
                 <span className="font-medium text-[var(--text-primary)]">
-                  ≥ {tier.minCredits} credits — {tier.label}
+                  {tier.label} (&gt;= {tier.minCredits} credits)
                 </span>
                 <span className="font-mono font-bold text-[var(--accent-secondary)]">
                   {tier.multiplier.toFixed(2)}x (+

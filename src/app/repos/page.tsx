@@ -12,15 +12,9 @@ export default async function RepositoriesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-          SLIIT SESC Repositories
-        </h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">
-          Per-repository health monitoring, tier weighting, open PR queues, and
-          engineering impact across the organization.
-        </p>
-      </div>
+      <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+        Repositories
+      </h1>
 
       {!data.dbReady ? (
         <DatabaseSetupNotice />

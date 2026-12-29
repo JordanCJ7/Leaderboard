@@ -2,10 +2,11 @@ import Link from "next/link";
 import {
   Activity,
   ExternalLink,
-  FolderGit2,
+  GitCommitHorizontal,
   GitPullRequest,
   Lock,
   MessageSquareCode,
+  Scale,
   Users,
 } from "lucide-react";
 import { getSession } from "@/lib/auth/session";
@@ -43,12 +44,11 @@ export default async function OrgPulsePage({
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-            SLIIT SESC Organization Pulse
+            Org Pulse
           </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Overall engineering velocity, code review culture, and live activity
-            across all {data.kpis.totalRepos} organization repositories (including{" "}
-            {data.kpis.privateReposCount} private).
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            {data.kpis.activeReposCount} active of {data.kpis.totalRepos}{" "}
+            repositories
           </p>
         </div>
 
@@ -74,10 +74,10 @@ export default async function OrgPulsePage({
         <DatabaseSetupNotice />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                <span>Active Contributors</span>
+                <span>Contributors</span>
                 <Users className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -95,7 +95,7 @@ export default async function OrgPulsePage({
             </div>
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                <span>Code Reviews</span>
+                <span>Reviews</span>
                 <MessageSquareCode className="h-4 w-4 text-[var(--accent-secondary)]" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -104,19 +104,25 @@ export default async function OrgPulsePage({
             </div>
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                <span>Active Repos</span>
-                <FolderGit2 className="h-4 w-4 text-[var(--accent-amber)]" aria-hidden="true" />
+                <span>Commits</span>
+                <GitCommitHorizontal className="h-4 w-4 text-[var(--accent-amber)]" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-bold tabular-nums">
-                {data.kpis.activeReposCount}{" "}
-                <span className="text-xs font-normal text-[var(--text-secondary)]">
-                  / {data.kpis.totalRepos}
-                </span>
+                {data.kpis.commitsCount}
               </p>
             </div>
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                <span>Org Avg Quality</span>
+                <span>Review / PR</span>
+                <Scale className="h-4 w-4 text-[var(--accent-secondary)]" aria-hidden="true" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tabular-nums">
+                {data.kpis.reviewToPrRatio}x
+              </p>
+            </div>
+            <div className="surface-card p-4">
+              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                <span>Avg Quality</span>
                 <Activity className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
               </div>
               <div className="mt-2">
@@ -125,18 +131,10 @@ export default async function OrgPulsePage({
             </div>
           </div>
 
-          {/* Org Quality by Factor */}
           <div className="surface-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Organization Quality by Factor
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Average quality multiplier broken down across PR delivery, code reviews, commits, and issues
-                </p>
-              </div>
-            </div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Quality Breakdown
+            </h2>
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
                 {
@@ -188,13 +186,14 @@ export default async function OrgPulsePage({
           <OrgPulseCharts
             timeline={data.timeline}
             typeMix={data.typeMix}
+            tierMix={data.tierMix}
+            qualityTrend={data.qualityTrend}
             languages={data.languages}
           />
 
-          {/* Live Org Activity Feed */}
           <div className="surface-card p-5">
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Recent Organization Activity Feed
+              Recent Activity
             </h2>
             <div className="mt-4 divide-y divide-[var(--border-subtle)]">
               {data.recentFeed.length === 0 ? (

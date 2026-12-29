@@ -1151,7 +1151,7 @@ export async function syncOrganization(options?: {
         status: "SUCCESS",
         reposProcessed,
         eventsProcessed,
-        message: `Synced ${reposProcessed} ${reposProcessed === 1 ? "repo" : "repos"} (${scopeLabel}, ${periodLabel}) — ${eventsProcessed} new/updated events`,
+        message: `Synced ${reposProcessed} ${reposProcessed === 1 ? "repo" : "repos"} (${scopeLabel}, ${periodLabel}): ${eventsProcessed} events`,
         finishedAt: new Date(),
       },
     });

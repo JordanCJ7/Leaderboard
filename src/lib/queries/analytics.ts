@@ -173,7 +173,20 @@ export interface LeaderboardResponse {
     totalContributors: number;
     totalScore: number;
     totalEvents: number;
+    prsMerged: number;
+    reviewsCount: number;
+    avgQuality: number;
     lastSyncedAt: string | null;
+  };
+  charts: {
+    dailyActivity: Array<{
+      date: string;
+      prs: number;
+      reviews: number;
+      commits: number;
+      issues: number;
+    }>;
+    activityMix: Array<{ name: string; count: number }>;
   };
 }
 
@@ -200,7 +213,14 @@ export async function getLeaderboardData(options: {
         totalContributors: 0,
         totalScore: 0,
         totalEvents: 0,
+        prsMerged: 0,
+        reviewsCount: 0,
+        avgQuality: 1.0,
         lastSyncedAt: null,
+      },
+      charts: {
+        dailyActivity: [],
+        activityMix: [],
       },
     };
   }
@@ -217,6 +237,7 @@ export async function getLeaderboardData(options: {
         },
         select: {
           type: true,
+          occurredAt: true,
           repositoryId: true,
           basePoints: true,
           finalScore: true,
@@ -275,6 +296,16 @@ export async function getLeaderboardData(options: {
       }
     >();
 
+    const orgQualityAcc = createQualityAccumulator();
+    const dayBuckets = new Map<
+      string,
+      { date: string; prs: number; reviews: number; commits: number; issues: number }
+    >();
+    let totalPrsMerged = 0;
+    let totalReviewsCount = 0;
+    let totalCommitsCount = 0;
+    let totalIssuesCount = 0;
+
     for (const ev of events) {
       const c = ev.contributor;
       let acc = map.get(c.login);
@@ -307,19 +338,48 @@ export async function getLeaderboardData(options: {
         ev.qualityMultiplier,
         ev.antiGamingFactor
       );
+      recordQualityEvent(
+        orgQualityAcc,
+        ev.type,
+        ev.qualityMultiplier,
+        ev.antiGamingFactor
+      );
       acc.eventsCount += 1;
       if (ev.isPrivateRepo) acc.privateContributionsCount += 1;
 
-      if (ev.type === "PR_MERGED") acc.prsMerged += 1;
-      else if (ev.type === "PR_OPENED") acc.prsOpened += 1;
-      else if (ev.type === "CODE_REVIEW") acc.reviewsCount += 1;
-      else if (ev.type === "COMMIT") acc.commitsCount += 1;
-      else if (ev.type === "ISSUE_OPENED" || ev.type === "ISSUE_TRIAGED")
+      const dayKey = ev.occurredAt.toISOString().slice(0, 10);
+      const bucket = dayBuckets.get(dayKey) ?? {
+        date: dayKey,
+        prs: 0,
+        reviews: 0,
+        commits: 0,
+        issues: 0,
+      };
+
+      if (ev.type === "PR_MERGED") {
+        acc.prsMerged += 1;
+        totalPrsMerged += 1;
+        bucket.prs += 1;
+      } else if (ev.type === "PR_OPENED") {
+        acc.prsOpened += 1;
+      } else if (ev.type === "CODE_REVIEW") {
+        acc.reviewsCount += 1;
+        totalReviewsCount += 1;
+        bucket.reviews += 1;
+      } else if (ev.type === "COMMIT") {
+        acc.commitsCount += 1;
+        totalCommitsCount += 1;
+        bucket.commits += 1;
+      } else if (ev.type === "ISSUE_OPENED" || ev.type === "ISSUE_TRIAGED") {
         acc.issuesCount += 1;
+        totalIssuesCount += 1;
+        bucket.issues += 1;
+      }
+      dayBuckets.set(dayKey, bucket);
 
       const repoLabel =
         ev.repository.isPrivate && !options.canViewPrivate
-          ? "Private Repo (Internal)"
+          ? "Private Repository"
           : ev.repository.name;
       acc.repoScores.set(
         repoLabel,
@@ -454,6 +514,16 @@ export async function getLeaderboardData(options: {
 
     const ranked = list.map((item, idx) => ({ ...item, rank: idx + 1 }));
     const totalScore = ranked.reduce((sum, r) => sum + r.totalScore, 0);
+    const orgAvgQuality = finalizeQualityBreakdown(orgQualityAcc).overall;
+    const dailyActivity = Array.from(dayBuckets.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+    const activityMix = [
+      { name: "PRs Merged", count: totalPrsMerged },
+      { name: "Reviews", count: totalReviewsCount },
+      { name: "Commits", count: totalCommitsCount },
+      { name: "Issues", count: totalIssuesCount },
+    ];
 
     return {
       dbReady: true,
@@ -465,7 +535,14 @@ export async function getLeaderboardData(options: {
         totalContributors: ranked.length,
         totalScore: Number(totalScore.toFixed(1)),
         totalEvents: events.length,
+        prsMerged: totalPrsMerged,
+        reviewsCount: totalReviewsCount,
+        avgQuality: orgAvgQuality,
         lastSyncedAt: lastSync?.finishedAt?.toISOString() ?? null,
+      },
+      charts: {
+        dailyActivity,
+        activityMix,
       },
     };
   } catch {
@@ -479,7 +556,14 @@ export async function getLeaderboardData(options: {
         totalContributors: 0,
         totalScore: 0,
         totalEvents: 0,
+        prsMerged: 0,
+        reviewsCount: 0,
+        avgQuality: 1.0,
         lastSyncedAt: null,
+      },
+      charts: {
+        dailyActivity: [],
+        activityMix: [],
       },
     };
   }
@@ -640,7 +724,7 @@ export async function getContributorProfile(
         privateRepoIndex += 1;
         return {
           ...r,
-          repositoryName: `Private Repo #${privateRepoIndex} (SESC Internal)`,
+          repositoryName: `Private Repository #${privateRepoIndex}`,
         };
       }
       return r;
@@ -711,7 +795,9 @@ export async function getOrgPulseData(
         activeContributors: 0,
         prsMerged: 0,
         reviewsCompleted: 0,
+        commitsCount: 0,
         issuesHandled: 0,
+        reviewToPrRatio: 0,
         avgQualityMultiplier: 1.0,
         qualityByFactor: finalizeQualityBreakdown(createQualityAccumulator()),
         totalRepos: 0,
@@ -720,6 +806,8 @@ export async function getOrgPulseData(
       },
       timeline: [],
       typeMix: [],
+      tierMix: [],
+      qualityTrend: [],
       languages: [],
       recentFeed: [],
     };
@@ -739,7 +827,7 @@ export async function getOrgPulseData(
           select: { login: true, avatarUrl: true },
         },
         repository: {
-          select: { name: true, isPrivate: true, language: true },
+          select: { name: true, isPrivate: true, language: true, tier: true },
         },
       },
     }),
@@ -758,6 +846,7 @@ export async function getOrgPulseData(
   const activeReposSet = new Set<string>();
   let prsMerged = 0;
   let reviewsCompleted = 0;
+  let commitsCount = 0;
   let issuesHandled = 0;
   const qualityAcc = createQualityAccumulator();
 
@@ -765,6 +854,8 @@ export async function getOrgPulseData(
     string,
     { date: string; prs: number; reviews: number; commits: number; issues: number }
   >();
+  const dayQualityBuckets = new Map<string, { sum: number; count: number }>();
+  const tierStats = new Map<RepoTier, { score: number; events: number }>();
   const typeCounts = new Map<EventType, number>();
 
   for (const ev of events) {
@@ -788,6 +879,21 @@ export async function getOrgPulseData(
       issues: 0,
     };
 
+    const isQualityEligible =
+      !(ev.type === "CODE_REVIEW" && ev.antiGamingFactor === 0) &&
+      ev.type !== "ISSUE_TRIAGED";
+    if (isQualityEligible) {
+      const qBucket = dayQualityBuckets.get(dayKey) ?? { sum: 0, count: 0 };
+      qBucket.sum += ev.qualityMultiplier;
+      qBucket.count += 1;
+      dayQualityBuckets.set(dayKey, qBucket);
+    }
+
+    const tierStat = tierStats.get(ev.repository.tier) ?? { score: 0, events: 0 };
+    tierStat.score += ev.finalScore;
+    tierStat.events += 1;
+    tierStats.set(ev.repository.tier, tierStat);
+
     if (ev.type === "PR_MERGED") {
       prsMerged += 1;
       bucket.prs += 1;
@@ -795,6 +901,7 @@ export async function getOrgPulseData(
       reviewsCompleted += 1;
       bucket.reviews += 1;
     } else if (ev.type === "COMMIT") {
+      commitsCount += 1;
       bucket.commits += 1;
     } else if (ev.type === "ISSUE_OPENED" || ev.type === "ISSUE_TRIAGED") {
       issuesHandled += 1;
@@ -806,6 +913,29 @@ export async function getOrgPulseData(
   const timeline = Array.from(dayBuckets.values()).sort((a, b) =>
     a.date.localeCompare(b.date)
   );
+
+  const qualityTrend = Array.from(dayQualityBuckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, stats]) => ({
+      date,
+      avgQuality: Number((stats.sum / stats.count).toFixed(2)),
+    }));
+
+  const tierLabels: Record<RepoTier, string> = {
+    PRODUCTION: "Production",
+    COMMUNITY: "Community",
+    ACADEMIC: "Academic",
+    EXCLUDED: "Excluded",
+  };
+  const tierOrder: RepoTier[] = ["PRODUCTION", "COMMUNITY", "ACADEMIC"];
+  const tierMix = tierOrder.map((tier) => ({
+    tier: tierLabels[tier],
+    score: Number((tierStats.get(tier)?.score ?? 0).toFixed(1)),
+    events: tierStats.get(tier)?.events ?? 0,
+  }));
+
+  const reviewToPrRatio =
+    prsMerged > 0 ? Number((reviewsCompleted / prsMerged).toFixed(1)) : 0;
 
   const langCounts = new Map<string, number>();
   let privateReposCount = 0;
@@ -869,7 +999,9 @@ export async function getOrgPulseData(
       activeContributors: activeContributorsSet.size,
       prsMerged,
       reviewsCompleted,
+      commitsCount,
       issuesHandled,
+      reviewToPrRatio,
       avgQualityMultiplier: orgQualityByFactor.overall,
       qualityByFactor: orgQualityByFactor,
       totalRepos: repos.length,
@@ -878,6 +1010,8 @@ export async function getOrgPulseData(
     },
     timeline,
     typeMix,
+    tierMix,
+    qualityTrend,
     languages,
     recentFeed,
   };
@@ -909,8 +1043,10 @@ export async function getRepositoriesData(canViewPrivate: boolean) {
     include: {
       events: {
         select: {
+          type: true,
           finalScore: true,
           qualityMultiplier: true,
+          antiGamingFactor: true,
           contributorId: true,
         },
       },
@@ -927,11 +1063,16 @@ export async function getRepositoriesData(canViewPrivate: boolean) {
 
   const repositories = visibleRepos.map((repo) => {
     const totalScore = repo.events.reduce((s, e) => s + e.finalScore, 0);
-    const avgQuality =
-      repo.events.length > 0
-        ? repo.events.reduce((s, e) => s + e.qualityMultiplier, 0) /
-          repo.events.length
-        : 1.0;
+    const qualityAcc = createQualityAccumulator();
+    for (const e of repo.events) {
+      recordQualityEvent(
+        qualityAcc,
+        e.type,
+        e.qualityMultiplier,
+        e.antiGamingFactor
+      );
+    }
+    const avgQuality = finalizeQualityBreakdown(qualityAcc).overall;
     const contributors = new Set(repo.events.map((e) => e.contributorId)).size;
 
     return {

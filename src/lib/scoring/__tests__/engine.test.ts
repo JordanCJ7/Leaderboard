@@ -129,7 +129,7 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(worstPr.qualityMultiplier).toBe(0.5);
   });
 
-  it("scores code reviews in 5–25 pts, reaches [0.50x, 1.50x], and enforces monotonic quality per PR", () => {
+  it("scores code reviews in 5-25 pts, reaches [0.50x, 1.50x], and enforces monotonic quality per PR", () => {
     const round1 = scoreContributionEvent({
       type: "CODE_REVIEW",
       repoTierWeight: 1.0,
@@ -292,7 +292,7 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     expect(spamTotal).toBeLessThan(substantiveCommit.finalScore);
   });
 
-  it("scores issues in 5–15 pts, reaches [0.50x, 1.50x], and treats triage/comments as Option B points-only", () => {
+  it("scores issues in 5-15 pts, reaches [0.50x, 1.50x], and treats triage/comments as Option B points-only", () => {
     const exemplaryIssue = scoreContributionEvent({
       type: "ISSUE_OPENED",
       repoTierWeight: 1.0,
@@ -364,9 +364,9 @@ describe("Layer 1 Deterministic Scoring & Quality Engine", () => {
     };
 
     const publicView = maskEventForViewer(sample, false);
-    expect(publicView.title).toBe("Private Pull Request (Merged)");
+    expect(publicView.title).toBe("Private PR (Merged)");
     expect(publicView.url).toBeNull();
-    expect(publicView.repositoryName).toBe("Private Repository (SESC Internal)");
+    expect(publicView.repositoryName).toBe("Private Repository");
 
     const memberView = maskEventForViewer(sample, true);
     expect(memberView.title).toBe(sample.title);

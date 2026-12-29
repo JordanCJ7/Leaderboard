@@ -88,7 +88,7 @@ export default async function RepositoryDetailPage({
               {repo.name}
             </h1>
             <HealthBadge health={repo.health} />
-            <TierBadge tier={repo.tier} />
+            <TierBadge tier={repo.tier} showWeight />
           </div>
           <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
             {repo.description || "No repository description."}
@@ -112,7 +112,7 @@ export default async function RepositoryDetailPage({
 
         <div className="surface-elevated px-5 py-3 text-right">
           <div className="text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
-            Total Repo Impact
+            Total Score
           </div>
           <div className="text-2xl font-extrabold tabular-nums text-[var(--text-primary)]">
             {formatScore(repo.totalScore)} pts
@@ -126,7 +126,7 @@ export default async function RepositoryDetailPage({
           <div>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Bus Factor &amp; Continuity Risk
+                Bus Factor
               </h2>
               {busFactor.risk === "Healthy" ? (
                 <ShieldCheck
@@ -146,8 +146,7 @@ export default async function RepositoryDetailPage({
               )}
             </div>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Measures whether knowledge is distributed across multiple SESC
-              maintainers or concentrated in a single contributor.
+              Concentration of contributions across repository maintainers.
             </p>
           </div>
 
@@ -176,7 +175,7 @@ export default async function RepositoryDetailPage({
               <span className="font-bold tabular-nums text-[var(--text-primary)]">
                 {busFactor.topContributor
                   ? `@${busFactor.topContributor} (${busFactor.topContributorShare}%)`
-                  : "—"}
+                  : "-"}
               </span>
             </div>
             <div className="flex items-baseline justify-between text-xs">
@@ -254,7 +253,7 @@ export default async function RepositoryDetailPage({
 
         <div className="surface-card p-5">
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
-            Recent Scored Activity
+            Recent Activity
           </h2>
           <div className="mt-4 divide-y divide-[var(--border-subtle)]">
             {recentEvents.length === 0 ? (
