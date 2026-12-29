@@ -28,7 +28,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Leaderboard", icon: Award },
   { href: "/org", label: "Org Pulse", icon: Activity },
   { href: "/repos", label: "Repositories", icon: FolderGit2 },
-  { href: "/scoring", label: "Scoring Formula", icon: Scale },
+  { href: "/scoring", label: "Scoring", icon: Scale },
 ];
 
 export function Navbar({ session }: NavbarProps) {
@@ -88,7 +88,7 @@ export function Navbar({ session }: NavbarProps) {
         <div className="flex items-center gap-2.5">
           {session?.isOrgMember && (
             <span
-              title="Signed in as SLIIT SESC member — private repos unlocked"
+              title="Signed in as an SESC member (private repos visible)"
               className="hidden items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-[var(--accent-emerald)] ring-1 ring-emerald-500/30 lg:inline-flex"
             >
               <Lock className="h-3 w-3" aria-hidden="true" />

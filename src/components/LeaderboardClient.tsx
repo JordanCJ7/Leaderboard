@@ -3,14 +3,13 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import {
+  Activity,
   Award,
   GitCommitHorizontal,
   GitPullRequest,
   Layers,
-  Lock,
   MessageSquareCode,
   Search,
-  Sparkles,
   Trophy,
   Users,
 } from "lucide-react";
@@ -21,8 +20,9 @@ import type {
   QualityFactor,
   TimeRange,
 } from "@/lib/queries/analytics";
-import { cn, formatMultiplier, formatRelativeTime, formatScore } from "@/lib/utils";
+import { cn, formatMultiplier, formatScore } from "@/lib/utils";
 import { QualityBadge } from "./Badges";
+import { LeaderboardCharts } from "./LeaderboardCharts";
 
 const RANGES: Array<{ value: TimeRange; label: string }> = [
   { value: "7d", label: "7 Days" },
@@ -41,19 +41,17 @@ const TRACKS: Array<{ value: LeaderboardTrack; label: string }> = [
 ];
 
 const QUALITY_FACTORS: Array<{ value: QualityFactor; label: string }> = [
-  { value: "overall", label: "Overall Quality" },
-  { value: "pr", label: "PR Quality" },
-  { value: "review", label: "Review Quality" },
-  { value: "commit", label: "Commit Quality" },
-  { value: "issue", label: "Issue Quality" },
+  { value: "overall", label: "Overall" },
+  { value: "pr", label: "PRs" },
+  { value: "review", label: "Reviews" },
+  { value: "commit", label: "Commits" },
+  { value: "issue", label: "Issues" },
 ];
 
 export function LeaderboardClient({
   initialData,
-  canViewPrivate,
 }: {
   initialData: LeaderboardResponse;
-  canViewPrivate: boolean;
 }) {
   const [data, setData] = useState<LeaderboardResponse>(initialData);
   const [range, setRange] = useState<TimeRange>(initialData.range);
@@ -96,20 +94,19 @@ export function LeaderboardClient({
   }
 
   const activeQualityLabel =
-    track === "quality"
-      ? (QUALITY_FACTORS.find((f) => f.value === qualityFactor)?.label ??
-        "Avg Quality")
-      : "Avg Quality";
+    track === "quality" && qualityFactor !== "overall"
+      ? `${QUALITY_FACTORS.find((f) => f.value === qualityFactor)?.label ?? ""} Quality`
+      : "Quality";
 
   const topThree = data.entries.slice(0, 3);
 
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         <div className="surface-card p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>Active Contributors</span>
+            <span>Contributors</span>
             <Users className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -118,7 +115,7 @@ export function LeaderboardClient({
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>Total Impact Score</span>
+            <span>Total Score</span>
             <Trophy className="h-4 w-4 text-[var(--accent-amber)]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -127,28 +124,38 @@ export function LeaderboardClient({
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>Scored Activities</span>
-            <Sparkles className="h-4 w-4 text-[var(--accent-emerald)]" aria-hidden="true" />
+            <span>PRs Merged</span>
+            <GitPullRequest className="h-4 w-4 text-[var(--accent-emerald)]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums">
-            {data.summary.totalEvents}
+            {data.summary.prsMerged}
           </p>
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>Last Org Sync</span>
-            <Lock className="h-4 w-4 text-[var(--accent-secondary)]" aria-hidden="true" />
+            <span>Code Reviews</span>
+            <MessageSquareCode className="h-4 w-4 text-[var(--accent-secondary)]" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
-            {formatRelativeTime(data.summary.lastSyncedAt)}
-          </p>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            {canViewPrivate
-              ? "Private repos visible (SESC Member)"
-              : "Private repo scores counted, details masked"}
+          <p className="mt-2 text-2xl font-bold tabular-nums">
+            {data.summary.reviewsCount}
           </p>
         </div>
+        <div className="surface-card p-4">
+          <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
+            <span>Avg Quality</span>
+            <Activity className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+          </div>
+          <div className="mt-2">
+            <QualityBadge multiplier={data.summary.avgQuality} />
+          </div>
+        </div>
       </div>
+
+      {/* Compact Overview Charts */}
+      <LeaderboardCharts
+        dailyActivity={data.charts.dailyActivity}
+        activityMix={data.charts.activityMix}
+      />
 
       {/* Filters Toolbar */}
       <div className="surface-card space-y-3 p-4">
@@ -216,7 +223,7 @@ export function LeaderboardClient({
         {track === "quality" && (
           <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Quality Factor:
+              Factor:
             </span>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quality factor filter">
               {QUALITY_FACTORS.map((qf) => (
@@ -299,41 +306,6 @@ export function LeaderboardClient({
                   <QualityBadge multiplier={getActiveQualityValue(entry)} />
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] tabular-nums text-[var(--text-secondary)]">
-                  {entry.qualityByFactor.pr !== null && (
-                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
-                      PR {formatMultiplier(entry.qualityByFactor.pr)}
-                    </span>
-                  )}
-                  {entry.qualityByFactor.review !== null && (
-                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
-                      Rev {formatMultiplier(entry.qualityByFactor.review)}
-                    </span>
-                  )}
-                  {entry.qualityByFactor.commit !== null && (
-                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5">
-                      Cmt {formatMultiplier(entry.qualityByFactor.commit)}
-                    </span>
-                  )}
-                  <span
-                    title={`${entry.multiRepoTierLabel} · ${entry.qualifiedReposCount}/${entry.totalReposCount} qualified repos (${entry.effectiveRepoCredits} credits, top repo ${Math.round(entry.topRepoShare * 100)}%)`}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium",
-                      entry.multiRepoMultiplier > 1
-                        ? entry.multiRepoConcentrationCapped
-                          ? "bg-amber-500/15 text-[var(--accent-amber)]"
-                          : "bg-indigo-500/15 text-[var(--accent-secondary)]"
-                        : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
-                    )}
-                  >
-                    <Layers className="h-3 w-3" aria-hidden="true" />
-                    {entry.qualifiedReposCount}q repos
-                    {entry.multiRepoMultiplier > 1
-                      ? ` · ${formatMultiplier(entry.multiRepoMultiplier)}`
-                      : ""}
-                  </span>
-                </div>
-
                 <div className="mt-4 flex items-baseline justify-between border-t border-[var(--border-subtle)] pt-3">
                   <div>
                     <span className="text-2xl font-extrabold tabular-nums text-[var(--text-primary)]">
@@ -342,16 +314,12 @@ export function LeaderboardClient({
                     <span className="ml-1 text-xs text-[var(--text-secondary)]">
                       pts
                     </span>
-                    {entry.multiRepoMultiplier > 1 && (
-                      <div className="text-[11px] tabular-nums text-[var(--accent-secondary)]">
-                        {formatScore(entry.rawScore)} × {formatMultiplier(entry.multiRepoMultiplier)}
-                      </div>
-                    )}
                   </div>
                   <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)] tabular-nums">
                     <span title="Merged PRs">{entry.prsMerged} PRs</span>
                     <span title="Code Reviews">{entry.reviewsCount} Rev</span>
                     <span title="Commits">{entry.commitsCount} Cmt</span>
+                    <span title="Repositories">{entry.totalReposCount} Repos</span>
                   </div>
                 </div>
               </Link>
@@ -369,25 +337,18 @@ export function LeaderboardClient({
       >
         <table className="data-table">
           <caption id="leaderboard-table-caption" className="sr-only">
-            SLIIT SESC Contributor Leaderboard ranked by transparent deterministic score
+            SLIIT SESC Contributor Leaderboard
           </caption>
           <thead>
             <tr>
               <th>Rank</th>
               <th>Contributor</th>
               <th>Score</th>
-              <th>
-                <span className="inline-flex items-center gap-1">
-                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-                  Cross-Repo
-                </span>
-              </th>
               <th>{activeQualityLabel}</th>
-              <th>Factor Quality</th>
               <th>
                 <span className="inline-flex items-center gap-1">
                   <GitPullRequest className="h-3.5 w-3.5" aria-hidden="true" />
-                  PRs Merged
+                  PRs
                 </span>
               </th>
               <th>
@@ -403,15 +364,19 @@ export function LeaderboardClient({
                 </span>
               </th>
               <th>Issues</th>
-              <th>Top Repo</th>
-              <th>Receipt</th>
+              <th>
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                  {track === "cross_repo" ? "Qualified Repos" : "Repos"}
+                </span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {data.entries.length === 0 ? (
               <tr>
                 <td
-                  colSpan={12}
+                  colSpan={9}
                   className="py-10 text-center text-sm text-[var(--text-secondary)]"
                 >
                   No matching contributions found for this timeframe.
@@ -453,101 +418,20 @@ export function LeaderboardClient({
                       </div>
                     </Link>
                   </td>
-                  <td className="tabular-nums">
-                    <div className="font-bold text-[var(--text-primary)]">
-                      {formatScore(entry.totalScore)}
-                    </div>
-                    {entry.multiRepoMultiplier > 1 && (
-                      <div
-                        title={`Raw ${formatScore(entry.rawScore)} × ${formatMultiplier(entry.multiRepoMultiplier)} = ${formatScore(entry.totalScore)} (+${formatScore(entry.multiRepoBonusPoints)} bonus)`}
-                        className="text-[11px] font-medium text-[var(--accent-secondary)]"
-                      >
-                        {formatScore(entry.rawScore)} × {formatMultiplier(entry.multiRepoMultiplier)}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    <div
-                      title={`${entry.multiRepoTierLabel} · ${entry.qualifiedReposCount}/${entry.totalReposCount} qualified repos · ${entry.effectiveRepoCredits} credits · Top repo ${Math.round(entry.topRepoShare * 100)}%`}
-                      className="flex flex-col gap-0.5 tabular-nums"
-                    >
-                      <span
-                        className={cn(
-                          "inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1",
-                          entry.multiRepoMultiplier > 1
-                            ? entry.multiRepoConcentrationCapped
-                              ? "bg-amber-500/15 text-[var(--accent-amber)] ring-amber-500/30"
-                              : "bg-indigo-500/15 text-[var(--accent-secondary)] ring-indigo-500/30"
-                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] ring-[var(--border-subtle)]"
-                        )}
-                      >
-                        {formatMultiplier(entry.multiRepoMultiplier)}
-                        {entry.multiRepoConcentrationCapped ? " cap" : ""}
-                      </span>
-                      <span className="text-[11px] text-[var(--text-secondary)]">
-                        {entry.qualifiedReposCount}/{entry.totalReposCount} repos ({entry.effectiveRepoCredits} cr)
-                      </span>
-                    </div>
+                  <td className="font-bold tabular-nums text-[var(--text-primary)]">
+                    {formatScore(entry.totalScore)}
                   </td>
                   <td>
                     <QualityBadge multiplier={getActiveQualityValue(entry)} />
-                  </td>
-                  <td>
-                    <div className="flex flex-wrap gap-1 text-[11px] tabular-nums text-[var(--text-secondary)]">
-                      {entry.qualityByFactor.pr !== null && (
-                        <span
-                          title={`PR Quality (${entry.qualityByFactor.counts.pr} PRs)`}
-                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
-                        >
-                          PR {formatMultiplier(entry.qualityByFactor.pr)}
-                        </span>
-                      )}
-                      {entry.qualityByFactor.review !== null && (
-                        <span
-                          title={`Review Quality (${entry.qualityByFactor.counts.review} reviews)`}
-                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
-                        >
-                          Rev {formatMultiplier(entry.qualityByFactor.review)}
-                        </span>
-                      )}
-                      {entry.qualityByFactor.commit !== null && (
-                        <span
-                          title={`Commit Quality (${entry.qualityByFactor.counts.commit} commits)`}
-                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
-                        >
-                          Cmt {formatMultiplier(entry.qualityByFactor.commit)}
-                        </span>
-                      )}
-                      {entry.qualityByFactor.issue !== null && (
-                        <span
-                          title={`Issue Quality (${entry.qualityByFactor.counts.issue} issues)`}
-                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
-                        >
-                          Iss {formatMultiplier(entry.qualityByFactor.issue)}
-                        </span>
-                      )}
-                      {entry.qualityByFactor.pr === null &&
-                        entry.qualityByFactor.review === null &&
-                        entry.qualityByFactor.commit === null &&
-                        entry.qualityByFactor.issue === null && (
-                          <span>—</span>
-                        )}
-                    </div>
                   </td>
                   <td className="tabular-nums">{entry.prsMerged}</td>
                   <td className="tabular-nums">{entry.reviewsCount}</td>
                   <td className="tabular-nums">{entry.commitsCount}</td>
                   <td className="tabular-nums">{entry.issuesCount}</td>
-                  <td className="max-w-[160px] truncate text-xs text-[var(--text-secondary)]">
-                    {entry.topRepo ?? "—"}
-                  </td>
-                  <td>
-                    <Link
-                      href={`/contributors/${entry.login}`}
-                      className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--accent-primary)] hover:border-[var(--accent-primary)]"
-                    >
-                      Inspect
-                    </Link>
+                  <td className="tabular-nums text-[var(--text-secondary)]">
+                    {track === "cross_repo"
+                      ? `${entry.qualifiedReposCount} (${formatMultiplier(entry.multiRepoMultiplier)})`
+                      : entry.totalReposCount}
                   </td>
                 </tr>
               ))

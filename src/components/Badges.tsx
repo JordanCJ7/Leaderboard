@@ -22,7 +22,13 @@ export function QualityBadge({ multiplier }: { multiplier: number }) {
   );
 }
 
-export function TierBadge({ tier }: { tier: RepoTier }) {
+export function TierBadge({
+  tier,
+  showWeight = false,
+}: {
+  tier: RepoTier;
+  showWeight?: boolean;
+}) {
   const styles: Record<RepoTier, string> = {
     PRODUCTION:
       "bg-indigo-500/15 text-[var(--accent-secondary)] ring-indigo-500/30",
@@ -30,12 +36,19 @@ export function TierBadge({ tier }: { tier: RepoTier }) {
     ACADEMIC: "bg-slate-500/15 text-[var(--text-secondary)] ring-slate-500/30",
     EXCLUDED: "bg-rose-500/15 text-[var(--accent-rose)] ring-rose-500/30",
   };
-  const labels: Record<RepoTier, string> = {
-    PRODUCTION: "Production 1.5x",
-    COMMUNITY: "Community 1.0x",
-    ACADEMIC: "Academic 0.5x",
-    EXCLUDED: "Excluded 0x",
-  };
+  const labels: Record<RepoTier, string> = showWeight
+    ? {
+        PRODUCTION: "Production 1.5x",
+        COMMUNITY: "Community 1.0x",
+        ACADEMIC: "Academic 0.5x",
+        EXCLUDED: "Excluded 0x",
+      }
+    : {
+        PRODUCTION: "Production",
+        COMMUNITY: "Community",
+        ACADEMIC: "Academic",
+        EXCLUDED: "Excluded",
+      };
 
   return (
     <span
